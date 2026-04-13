@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: agentdesk-postgres
+    environment:
+      POSTGRES_USER: agentdesk
+      POSTGRES_PASSWORD: agentdesk
+      POSTGRES_DB: agentdesk
+    ports:
+      - "5433:5432"
+    volumes:
+      - agentdesk_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentdesk -d agentdesk"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  chroma:
+    image: chromadb/chroma:latest
+    container_name: agentdesk-chroma
+    ports:
+      - "8010:8000"
+    volumes:
+      - agentdesk_chroma_data:/data
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+    healthcheck:
+      disable: true
+
+volumes:
+  agentdesk_postgres_data:
+  agentdesk_chroma_data:
