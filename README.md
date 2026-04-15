@@ -55,7 +55,7 @@ checks green.
 ## Phase status
 
 - [x] Phase 0 — Scaffolding & infra
-- [ ] Phase 1 — DB schema, migrations, LLM client, cost meter
+- [x] Phase 1 — DB schema, migrations, LLM client, cost meter
 - [ ] Phase 2 — KB ingestion + ChromaDB + kb_search tool
 - [ ] Phase 3 — Mock CRM + mock orders + tool registry + classifier
 - [ ] Phase 4 — Agent loop core
