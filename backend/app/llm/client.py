@@ -26,6 +26,14 @@ class LLMResponse:
     latency_ms: int
     raw: dict[str, Any]
 
+@dataclass
+class EmbeddingResponse:
+    vectors: list[list[float]]
+    model: str
+    tokens_in: int
+    cost_usd: Decimal
+    latency_ms: int
+
 
 class LLMClient:
     def __init__(
@@ -103,4 +111,57 @@ class LLMClient:
             cost_usd=cost,
             latency_ms=latency_ms,
             raw=data,
+        )
+    
+    async def embed(
+        self,
+        model: str,
+        texts: list[str],
+    ) -> EmbeddingResponse:
+        """Generate embeddings for a batch of texts."""
+        payload = {"model": model, "input": texts}
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+        start = time.perf_counter()
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            r = await client.post(
+                f"{self._base_url}/embeddings",
+                json=payload,
+                headers=headers,
+            )
+        latency_ms = int((time.perf_counter() - start) * 1000)
+
+        if r.status_code != 200:
+            logger.error(
+                "Embedding call failed",
+                extra={"status": r.status_code, "body": r.text[:500], "model": model},
+            )
+            r.raise_for_status()
+
+        data = r.json()
+        vectors = [item["embedding"] for item in data["data"]]
+        usage = data.get("usage", {})
+        tokens_in = usage.get("prompt_tokens", 0)
+        cost = calculate_cost(model, tokens_in, 0)
+
+        logger.info(
+            "Embedding call",
+            extra={
+                "model": model,
+                "tokens_in": tokens_in,
+                "n_vectors": len(vectors),
+                "cost_usd": str(cost),
+                "latency_ms": latency_ms,
+            },
+        )
+
+        return EmbeddingResponse(
+            vectors=vectors,
+            model=model,
+            tokens_in=tokens_in,
+            cost_usd=cost,
+            latency_ms=latency_ms,
         )
