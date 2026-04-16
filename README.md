@@ -45,6 +45,23 @@ npm run dev
 Then open http://localhost:5173 — you should see all three health
 checks green.
 
+## Running locally
+
+   Backend runs **inside Docker** (not from local venv) because Windows'
+   wslrelay intercepts Docker-exposed ports on IPv6 localhost, which
+   prevents local httpx/chromadb clients from reliably reaching the
+   Chroma container. All three services come up with:
+
+       docker compose up -d
+
+   To run scripts or execute commands against the backend:
+
+       docker compose exec backend python -m app.scripts.<script_name>
+       docker compose exec backend <any command>
+
+   Frontend still runs locally via `npm run dev` as before. The local
+   Python venv is useful for IDE autocomplete only.
+
 ## Project structure
 
 - `backend/` — FastAPI app, migrations, agent loop
@@ -56,7 +73,7 @@ checks green.
 
 - [x] Phase 0 — Scaffolding & infra
 - [x] Phase 1 — DB schema, migrations, LLM client, cost meter
-- [ ] Phase 2 — KB ingestion + ChromaDB + kb_search tool
+- [x] Phase 2 — KB ingestion + ChromaDB + kb_search tool
 - [ ] Phase 3 — Mock CRM + mock orders + tool registry + classifier
 - [ ] Phase 4 — Agent loop core
 - [ ] Phase 5 — Policy DSL + validator + scorer + router
