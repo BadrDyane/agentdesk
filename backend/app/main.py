@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, text
 
 from app.api.routes import kb as kb_router
+from app.api.routes import tickets as tickets_router
 from app.config import settings
 from app.core.logging import configure_logging
 
@@ -20,6 +21,7 @@ app.add_middleware(
 )
 
 app.include_router(kb_router.router)
+app.include_router(tickets_router.router)
 
 # Sync engine is fine for a one-shot health probe. Phase 1 introduces the
 # async session for real work.
