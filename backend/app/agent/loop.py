@@ -1,8 +1,7 @@
 """
 Agent loop orchestrator.
-Hand-rolled ReAct loop: classify → plan → act → observe → draft.
+Hand-rolled ReAct loop: classify → plan → act → observe → draft → validate → score → route.
 Every step persisted to Postgres. Cost tracked from call #1.
-No frameworks. Every line is ours.
 """
 import json
 import logging
@@ -15,14 +14,21 @@ from sqlalchemy.orm import Session
 from app.agent.classifier import classify_ticket
 from app.agent.drafter import draft_response
 from app.agent.planner import plan_next_action
+from app.agent.router import route_decision
+from app.agent.scorer import compute_confidence
 from app.agent.state import AgentState, ToolCallRecord
+from app.agent.validator import validate_draft
 from app.config import settings
 from app.db.models import (
     AgentStep,
     AgentStepType,
     Conversation,
     ConversationStatus,
+    Escalation,
+    EscalationStatus,
     FinalDecision,
+    PolicyViolation,
+    PolicyViolationSeverity,
     Ticket,
     TicketStatus,
     ToolCall,
@@ -33,13 +39,9 @@ logger = logging.getLogger(__name__)
 
 
 async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
-    """
-    Run the full agent loop for a ticket.
-    Returns the completed Conversation with all steps persisted.
-    """
+    """Run the full agent loop for a ticket."""
     loop_start = time.perf_counter()
 
-    # --- Initialize state ---
     state = AgentState(
         ticket_id=ticket.id,
         subject=ticket.subject,
@@ -50,7 +52,6 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         max_cost_usd=Decimal(str(settings.max_conversation_cost_usd)),
     )
 
-    # --- Create conversation record ---
     conversation = Conversation(
         id=state.conversation_id,
         ticket_id=ticket.id,
@@ -60,7 +61,6 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
     session.add(conversation)
     session.flush()
 
-    # Update ticket status
     ticket.status = TicketStatus.processing
     session.flush()
 
@@ -74,7 +74,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
     )
 
     try:
-        # --- Step 1: Classify ---
+        # --- CLASSIFY ---
         classification = await classify_ticket(
             session=session,
             subject=state.subject,
@@ -86,6 +86,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         state.urgency = classification.urgency
         state.sentiment = classification.sentiment
         state.classification_reasoning = classification.reasoning
+        state.classifier_certainty = 0.85  # Placeholder — GPT-4o-mini doesn't expose logprobs in json mode
         state.add_cost(classification.tokens_in, classification.tokens_out, classification.cost_usd)
 
         _persist_step(
@@ -106,9 +107,8 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         )
         state.step_index += 1
 
-        # --- Step 2+: Plan → Act → Observe loop ---
+        # --- PLAN / ACT / OBSERVE LOOP ---
         while not state.is_max_steps_reached and not state.is_budget_exceeded:
-            # Plan
             tools_called_summary = [
                 {"tool_name": tc.tool_name, "args": tc.args}
                 for tc in state.tool_calls
@@ -150,17 +150,14 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
             state.step_index += 1
 
             if planner_action.action_type == "respond":
-                # Planner says we have enough context → draft
                 break
 
             if planner_action.action_type == "tool":
-                # Act: execute the tool
                 tool_result = await execute_tool(
                     planner_action.tool_name,
                     planner_action.tool_args or {},
                 )
 
-                # Record in state
                 tc_record = ToolCallRecord(
                     tool_name=tool_result.tool_name,
                     args=tool_result.args,
@@ -169,11 +166,8 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                     latency_ms=tool_result.latency_ms,
                 )
                 state.tool_calls.append(tc_record)
-
-                # Update state with tool results
                 _update_state_from_tool(state, tool_result.tool_name, tool_result.result)
 
-                # Persist tool_call step
                 tool_step = _persist_step(
                     session, conversation.id, state.step_index,
                     AgentStepType.tool_call,
@@ -188,7 +182,6 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                     latency_ms=tool_result.latency_ms,
                 )
 
-                # Also persist to tool_calls table for queryability
                 tc_row = ToolCall(
                     conversation_id=conversation.id,
                     step_id=tool_step.id,
@@ -200,47 +193,22 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 )
                 session.add(tc_row)
                 session.flush()
-
                 state.step_index += 1
 
-        # --- Check termination reason ---
+        # --- Check budget/steps termination ---
         if state.is_budget_exceeded:
-            logger.warning(
-                "Agent loop terminated: cost budget exceeded",
-                extra={"total_cost": str(state.total_cost_usd)},
+            return _terminate(
+                session, conversation, ticket, state, loop_start,
+                "cost_budget_exceeded", str(state.total_cost_usd),
             )
-            _persist_step(
-                session, conversation.id, state.step_index,
-                AgentStepType.terminate,
-                input_data={},
-                output_data={"reason": "cost_budget_exceeded", "total_cost": str(state.total_cost_usd)},
-            )
-            conversation.status = ConversationStatus.completed
-            conversation.final_decision = FinalDecision.escalated
-            ticket.status = TicketStatus.escalated
-            session.flush()
-            _finalize_conversation(session, conversation, state, loop_start)
-            return conversation
 
         if state.is_max_steps_reached:
-            logger.warning(
-                "Agent loop terminated: max steps reached",
-                extra={"step_index": state.step_index},
+            return _terminate(
+                session, conversation, ticket, state, loop_start,
+                "max_steps_reached", str(state.step_index),
             )
-            _persist_step(
-                session, conversation.id, state.step_index,
-                AgentStepType.terminate,
-                input_data={},
-                output_data={"reason": "max_steps_reached", "steps": state.step_index},
-            )
-            conversation.status = ConversationStatus.completed
-            conversation.final_decision = FinalDecision.escalated
-            ticket.status = TicketStatus.escalated
-            session.flush()
-            _finalize_conversation(session, conversation, state, loop_start)
-            return conversation
 
-        # --- Draft response ---
+        # --- DRAFT ---
         draft = await draft_response(
             subject=state.subject,
             body=state.body,
@@ -267,21 +235,161 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         )
         state.step_index += 1
 
-        # Phase 5 adds validation + scoring + routing here.
-        # For Phase 4, we just mark as completed with the draft.
-        conversation.status = ConversationStatus.completed
-        conversation.final_decision = None  # Phase 5 sets this
-        ticket.status = TicketStatus.processing  # Phase 5 updates to resolved/escalated
+        # --- VALIDATE ---
+        policy_result, policy_id = await validate_draft(
+            session=session,
+            draft_text=state.draft_response,
+            ticket_context={
+                "category": state.category,
+                "urgency": state.urgency,
+                "sentiment": state.sentiment,
+                "customer_email": state.customer_email,
+            },
+        )
 
+        validation_pass_rate = 1.0
+        policy_passed = True
+
+        if policy_result is not None:
+            policy_passed = policy_result.passed
+            validation_pass_rate = policy_result.pass_rate
+            state.add_cost(
+                policy_result.tokens_in,
+                policy_result.tokens_out,
+                policy_result.cost_usd,
+            )
+
+            # Persist violations
+            for v in policy_result.violations:
+                pv = PolicyViolation(
+                    conversation_id=conversation.id,
+                    policy_id=uuid.UUID(policy_id),
+                    rule_name=v.rule_name,
+                    severity=PolicyViolationSeverity(v.severity),
+                    details=v.details,
+                )
+                session.add(pv)
+
+            _persist_step(
+                session, conversation.id, state.step_index,
+                AgentStepType.validate,
+                input_data={"draft_len": len(state.draft_response)},
+                output_data={
+                    "passed": policy_passed,
+                    "n_violations": len(policy_result.violations),
+                    "violations": [
+                        {"rule": v.rule_name, "severity": v.severity, "details": v.details}
+                        for v in policy_result.violations
+                    ],
+                    "pass_rate": validation_pass_rate,
+                },
+                tokens_in=policy_result.tokens_in,
+                tokens_out=policy_result.tokens_out,
+                cost_usd=policy_result.cost_usd,
+                latency_ms=policy_result.latency_ms,
+            )
+            state.step_index += 1
+        else:
+            # No active policy — skip validation step, full pass
+            _persist_step(
+                session, conversation.id, state.step_index,
+                AgentStepType.validate,
+                input_data={},
+                output_data={"passed": True, "reason": "no_active_policy"},
+            )
+            state.step_index += 1
+
+        # --- SCORE ---
+        retrieval_scores = [h.get("similarity", 0) for h in state.kb_context]
+
+        confidence = compute_confidence(
+            classifier_certainty=state.classifier_certainty,
+            retrieval_scores=retrieval_scores,
+            validation_pass_rate=validation_pass_rate,
+            category=state.category,
+        )
+
+        _persist_step(
+            session, conversation.id, state.step_index,
+            AgentStepType.score,
+            input_data={
+                "classifier_certainty": state.classifier_certainty,
+                "retrieval_scores": retrieval_scores,
+                "validation_pass_rate": validation_pass_rate,
+                "category": state.category,
+            },
+            output_data={
+                "classifier": confidence.classifier,
+                "retrieval": confidence.retrieval,
+                "validation": confidence.validation,
+                "category_multiplier": confidence.category_multiplier,
+                "raw_score": confidence.raw_score,
+                "final_score": confidence.final_score,
+            },
+        )
+        state.step_index += 1
+
+        # Store confidence breakdown on conversation
+        conversation.confidence = Decimal(str(confidence.final_score))
+        conversation.confidence_classifier = Decimal(str(confidence.classifier))
+        conversation.confidence_retrieval = Decimal(str(confidence.retrieval))
+        conversation.confidence_validation = Decimal(str(confidence.validation))
+        conversation.confidence_category_multiplier = Decimal(str(confidence.category_multiplier))
+
+        # --- ROUTE ---
+        routing = route_decision(
+            confidence=confidence.final_score,
+            customer_profile=state.customer_profile,
+            policy_passed=policy_passed,
+            category=state.category,
+            urgency=state.urgency,
+            sentiment=state.sentiment,
+        )
+
+        _persist_step(
+            session, conversation.id, state.step_index,
+            AgentStepType.route,
+            input_data={
+                "confidence": confidence.final_score,
+                "threshold": routing.threshold,
+                "policy_passed": policy_passed,
+            },
+            output_data={
+                "action": routing.action,
+                "reason": routing.reason,
+                "forced": routing.forced,
+            },
+        )
+        state.step_index += 1
+
+        # --- FINALIZE ---
+        if routing.action == "autonomous_send":
+            conversation.final_decision = FinalDecision.autonomous_send
+            ticket.status = TicketStatus.resolved_auto
+        else:
+            conversation.final_decision = FinalDecision.escalated
+            ticket.status = TicketStatus.escalated
+
+            # Create escalation record
+            escalation = Escalation(
+                conversation_id=conversation.id,
+                status=EscalationStatus.open,
+                draft_response=state.draft_response or "",
+                reasoning_summary=routing.reason,
+            )
+            session.add(escalation)
+
+        conversation.status = ConversationStatus.completed
         _finalize_conversation(session, conversation, state, loop_start)
 
         logger.info(
             "Agent loop completed",
             extra={
                 "conversation_id": str(conversation.id),
+                "decision": routing.action,
+                "confidence": confidence.final_score,
                 "steps": state.step_index,
                 "total_cost": str(state.total_cost_usd),
-                "draft_len": len(draft.response_text),
             },
         )
 
@@ -310,8 +418,39 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         raise
 
 
+def _terminate(
+    session: Session,
+    conversation: Conversation,
+    ticket: Ticket,
+    state: AgentState,
+    loop_start: float,
+    reason: str,
+    detail: str,
+) -> Conversation:
+    """Handle forced termination (budget/steps exceeded)."""
+    _persist_step(
+        session, conversation.id, state.step_index,
+        AgentStepType.terminate,
+        input_data={},
+        output_data={"reason": reason, "detail": detail},
+    )
+    conversation.status = ConversationStatus.completed
+    conversation.final_decision = FinalDecision.escalated
+    ticket.status = TicketStatus.escalated
+
+    escalation = Escalation(
+        conversation_id=conversation.id,
+        status=EscalationStatus.open,
+        draft_response=state.draft_response or "(no draft — terminated early)",
+        reasoning_summary=f"Agent loop terminated: {reason} ({detail})",
+    )
+    session.add(escalation)
+
+    _finalize_conversation(session, conversation, state, loop_start)
+    return conversation
+
+
 def _update_state_from_tool(state: AgentState, tool_name: str, result: dict) -> None:
-    """Update agent state based on which tool returned what."""
     if tool_name == "crm_lookup":
         state.customer_profile = result
     elif tool_name == "order_lookup":
@@ -335,7 +474,6 @@ def _persist_step(
     cost_usd: Decimal = Decimal("0"),
     latency_ms: int = 0,
 ) -> AgentStep:
-    """Persist one agent step to the database."""
     step = AgentStep(
         conversation_id=conversation_id,
         step_index=step_index,
@@ -360,7 +498,6 @@ def _finalize_conversation(
     state: AgentState,
     loop_start: float,
 ) -> None:
-    """Update conversation totals and commit."""
     conversation.total_tokens_in = state.total_tokens_in
     conversation.total_tokens_out = state.total_tokens_out
     conversation.total_cost_usd = state.total_cost_usd
