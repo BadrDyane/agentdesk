@@ -76,7 +76,7 @@ checks green.
 - [x] Phase 2 — KB ingestion + ChromaDB + kb_search tool
 - [x] Phase 3 — Mock CRM + mock orders + tool registry + classifier
 - [x] Phase 4 — Agent loop core
-- [ ] Phase 5 — Policy DSL + validator + scorer + router
+- [x] Phase 5 — Policy DSL + validator + scorer + router
 - [ ] Phase 6 — SSE streaming + operator dashboard
 - [ ] Phase 7 — Replay + prompt versioning UI + escalation queue UI + KB UI
 - [ ] Phase 8 — Webhook intake + Docker prod build + Railway deploy
