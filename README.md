@@ -77,6 +77,6 @@ checks green.
 - [x] Phase 3 — Mock CRM + mock orders + tool registry + classifier
 - [x] Phase 4 — Agent loop core
 - [x] Phase 5 — Policy DSL + validator + scorer + router
-- [ ] Phase 6 — SSE streaming + operator dashboard
+- [x] Phase 6 — SSE streaming + operator dashboard
 - [ ] Phase 7 — Replay + prompt versioning UI + escalation queue UI + KB UI
 - [ ] Phase 8 — Webhook intake + Docker prod build + Railway deploy
