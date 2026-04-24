@@ -18,6 +18,7 @@ from app.agent.router import route_decision
 from app.agent.scorer import compute_confidence
 from app.agent.state import AgentState, ToolCallRecord
 from app.agent.validator import validate_draft
+from app.streaming.bus import event_bus
 from app.config import settings
 from app.db.models import (
     AgentStep,
@@ -73,6 +74,12 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         },
     )
 
+    await _publish_event(conversation.id, "conversation_started", {
+        "ticket_id": str(ticket.id),
+        "subject": ticket.subject,
+        "customer_email": ticket.customer_email,
+    })
+
     try:
         # --- CLASSIFY ---
         classification = await classify_ticket(
@@ -106,6 +113,14 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
             latency_ms=classification.latency_ms,
         )
         state.step_index += 1
+
+        await _publish_event(conversation.id, "step_completed", {
+            "step_index": 0,
+            "step_type": "classify",
+            "category": classification.category,
+            "urgency": classification.urgency,
+            "sentiment": classification.sentiment,
+        })
 
         # --- PLAN / ACT / OBSERVE LOOP ---
         while not state.is_max_steps_reached and not state.is_budget_exceeded:
@@ -148,6 +163,14 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 latency_ms=planner_action.latency_ms,
             )
             state.step_index += 1
+
+            await _publish_event(conversation.id, "step_completed", {
+                "step_index": state.step_index - 1,
+                "step_type": "plan",
+                "action_type": planner_action.action_type,
+                "tool_name": planner_action.tool_name,
+                "reasoning": planner_action.reasoning,
+            })
 
             if planner_action.action_type == "respond":
                 break
@@ -195,6 +218,13 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 session.flush()
                 state.step_index += 1
 
+                await _publish_event(conversation.id, "step_completed", {
+                    "step_index": state.step_index - 1,
+                    "step_type": "tool_call",
+                    "tool_name": tool_result.tool_name,
+                    "has_error": tool_result.error is not None,
+                })
+
         # --- Check budget/steps termination ---
         if state.is_budget_exceeded:
             return _terminate(
@@ -234,6 +264,12 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
             latency_ms=draft.latency_ms,
         )
         state.step_index += 1
+
+        await _publish_event(conversation.id, "step_completed", {
+            "step_index": state.step_index - 1,
+            "step_type": "draft",
+            "response_len": len(draft.response_text),
+        })
 
         # --- VALIDATE ---
         policy_result, policy_id = await validate_draft(
@@ -362,6 +398,13 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
         )
         state.step_index += 1
 
+        await _publish_event(conversation.id, "step_completed", {
+            "step_index": state.step_index - 1,
+            "step_type": "route",
+            "action": routing.action,
+            "confidence": confidence.final_score,
+        })
+
         # --- FINALIZE ---
         if routing.action == "autonomous_send":
             conversation.final_decision = FinalDecision.autonomous_send
@@ -392,6 +435,13 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 "total_cost": str(state.total_cost_usd),
             },
         )
+        
+        await _publish_event(conversation.id, "conversation_completed", {
+            "decision": routing.action,
+            "confidence": confidence.final_score,
+            "total_cost": str(state.total_cost_usd),
+            "steps": state.step_index,
+        })
 
         return conversation
 
@@ -491,6 +541,11 @@ def _persist_step(
     session.flush()
     return step
 
+async def _publish_event(conversation_id: uuid.UUID, event_type: str, data: dict) -> None:
+    """Publish an event to both the conversation channel and the dashboard."""
+    event = {"type": event_type, "conversation_id": str(conversation_id), **data}
+    await event_bus.publish(f"conversation:{conversation_id}", event)
+    await event_bus.publish("dashboard", event)
 
 def _finalize_conversation(
     session: Session,

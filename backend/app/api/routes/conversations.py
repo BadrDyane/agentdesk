@@ -58,6 +58,33 @@ class ConversationDetailOut(BaseModel):
         from_attributes = True
 
 
+class ConversationSummaryOut(BaseModel):
+    id: uuid.UUID
+    ticket_id: uuid.UUID
+    status: str
+    final_decision: str | None
+    total_cost_usd: float
+    latency_ms: int | None
+    confidence: float | None
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/by-ticket/{ticket_id}", response_model=list[ConversationSummaryOut])
+def get_conversations_by_ticket(
+    ticket_id: uuid.UUID,
+    session: Annotated[Session, Depends(get_session)],
+):
+    convs = (
+        session.query(Conversation)
+        .filter_by(ticket_id=ticket_id)
+        .order_by(Conversation.created_at.desc())
+        .all()
+    )
+    return convs
+
+
 @router.get("/{conversation_id}", response_model=ConversationDetailOut)
 def get_conversation(
     conversation_id: uuid.UUID,

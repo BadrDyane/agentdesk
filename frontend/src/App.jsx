@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import "./App.css";
-
-const API_BASE = "http://localhost:8000";
+import Dashboard from "./pages/Dashboard";
+import ConversationDetail from "./pages/ConversationDetail";
+import TicketDetail from "./pages/TicketDetail";
 
 function StatusDot({ status }) {
   let color;
@@ -11,48 +12,57 @@ function StatusDot({ status }) {
   return <span className="dot" style={{ backgroundColor: color }} />;
 }
 
+function useHashRoute() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const handler = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", handler);
+    return () => window.removeEventListener("hashchange", handler);
+  }, []);
+  return hash;
+}
+
 export default function App() {
+  const hash = useHashRoute();
   const [health, setHealth] = useState(null);
-  const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch(`${API_BASE}/health`)
+    fetch("http://localhost:8000/health")
       .then((r) => r.json())
       .then(setHealth)
-      .catch((e) => setError(e.message));
+      .catch(() => {});
   }, []);
 
-  return (
-    <div className="app">
-      <header>
-        <h1>AgentDesk</h1>
-        <p className="tag">Agentic customer support operations</p>
-      </header>
+  // Simple hash routing
+  const convMatch = hash.match(/^#\/conversations\/(.+)$/);
+  const ticketMatch = hash.match(/^#\/tickets\/(.+)$/);
 
-      <section className="card">
-        <h2>System health</h2>
-        {error && <p className="err">Failed to reach backend: {error}</p>}
-        {!error && !health && <p className="muted">Loading…</p>}
+  return (
+    <div className="app-shell">
+      <nav className="topbar">
+        <a href="#/" className="logo">AgentDesk</a>
+        <div className="nav-links">
+          <a href="#/" className={!hash || hash === "#/" ? "active" : ""}>
+            Dashboard
+          </a>
+        </div>
         {health && (
-          <ul className="checks">
-            <li>
-              <StatusDot status={health.status} />
-              <span>Overall</span>
-              <code>{health.status}</code>
-            </li>
-            <li>
-              <StatusDot status={health.db} />
-              <span>PostgreSQL</span>
-              <code>{health.db}</code>
-            </li>
-            <li>
-              <StatusDot status={health.chroma} />
-              <span>ChromaDB</span>
-              <code>{health.chroma}</code>
-            </li>
-          </ul>
+          <div className="health-indicator">
+            <StatusDot status={health.status} />
+            <span>{health.status}</span>
+          </div>
         )}
-      </section>
+      </nav>
+
+      <main className="main-content">
+        {convMatch ? (
+          <ConversationDetail conversationId={convMatch[1]} />
+        ) : ticketMatch ? (
+          <TicketDetail ticketId={ticketMatch[1]} />
+        ) : (
+          <Dashboard />
+        )}
+      </main>
     </div>
   );
 }
