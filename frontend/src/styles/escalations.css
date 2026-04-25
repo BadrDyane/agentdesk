@@ -1,0 +1,110 @@
+.escalations-page {
+    padding: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  
+  .escalations-page h2 {
+    margin: 0 0 20px;
+    font-size: 20px;
+  }
+  
+  .esc-grid {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 20px;
+  }
+  
+  .esc-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 700px;
+    overflow-y: auto;
+  }
+  
+  .esc-item {
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  
+  .esc-item:hover, .esc-item.active {
+    border-color: var(--accent);
+  }
+  
+  .esc-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  
+  .esc-subject { font-weight: 600; font-size: 14px; }
+  .esc-email { font-size: 12px; color: var(--muted); display: block; }
+  .esc-reason { font-size: 12px; color: var(--muted); margin-top: 4px; display: block; }
+  
+  .esc-detail h3 { margin: 0 0 4px; font-size: 18px; }
+  
+  .esc-meta {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin: 8px 0 16px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  
+  .esc-section {
+    margin-bottom: 16px;
+  }
+  
+  .esc-section label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  
+  .esc-section textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 14px;
+    padding: 12px;
+    resize: vertical;
+  }
+  
+  .esc-actions {
+    display: flex;
+    gap: 10px;
+  }
+  
+  /* Buttons */
+  .btn {
+    padding: 8px 16px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: opacity 0.15s;
+  }
+  
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #000; }
+  .btn-muted { background: var(--border); color: var(--text); }
+  .btn-danger { background: var(--err); color: #fff; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }

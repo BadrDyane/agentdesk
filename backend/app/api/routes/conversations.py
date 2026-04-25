@@ -2,7 +2,7 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -121,4 +121,64 @@ def get_conversation(
         confidence=float(conv.confidence) if conv.confidence else None,
         steps=[StepOut.model_validate(s) for s in steps],
         tool_calls=[ToolCallOut.model_validate(tc) for tc in tool_calls],
+    )
+
+class ReplayRequest(BaseModel):
+    model_override: str | None = None
+
+
+class ReplayOut(BaseModel):
+    conversation_id: uuid.UUID
+    parent_conversation_id: uuid.UUID
+    message: str
+
+
+async def _run_replay_background(ticket_id: uuid.UUID, model_override: str | None) -> None:
+    """Run replay in background with optional model override."""
+    import os
+    from app.agent.loop import run_agent_loop
+    from app.db.models import Ticket
+    from app.db.session import SessionLocal
+    from app.config import settings
+
+    # Temporarily override model if requested
+    original_model = settings.model_primary
+    if model_override:
+        settings.model_primary = model_override
+
+    session = SessionLocal()
+    try:
+        ticket = session.get(Ticket, ticket_id)
+        if ticket:
+            # Reset ticket status so the loop can process it
+            from app.db.models import TicketStatus
+            ticket.status = TicketStatus.pending
+            session.flush()
+            await run_agent_loop(session, ticket)
+    finally:
+        if model_override:
+            settings.model_primary = original_model
+        session.close()
+
+
+@router.post("/{conversation_id}/replay", response_model=ReplayOut)
+async def replay_conversation(
+    conversation_id: uuid.UUID,
+    req: ReplayRequest,
+    session: Annotated[Session, Depends(get_session)],
+    background_tasks: BackgroundTasks,
+):
+    """Re-run a conversation's ticket with optional model override."""
+    conv = session.get(Conversation, conversation_id)
+    if not conv:
+        raise HTTPException(404, "Conversation not found")
+
+    # The replay creates a new conversation for the same ticket
+    background_tasks.add_task(_run_replay_background, conv.ticket_id, req.model_override)
+
+    return ReplayOut(
+        conversation_id=conv.id,
+        parent_conversation_id=conv.id,
+        message=f"Replay started for ticket {conv.ticket_id}" +
+                (f" with model {req.model_override}" if req.model_override else ""),
     )

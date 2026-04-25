@@ -3,6 +3,8 @@ import "./App.css";
 import Dashboard from "./pages/Dashboard";
 import ConversationDetail from "./pages/ConversationDetail";
 import TicketDetail from "./pages/TicketDetail";
+import Escalations from "./pages/Escalations";
+import KBManager from "./pages/KBManager";
 
 function StatusDot({ status }) {
   let color;
@@ -33,17 +35,28 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Simple hash routing
   const convMatch = hash.match(/^#\/conversations\/(.+)$/);
   const ticketMatch = hash.match(/^#\/tickets\/(.+)$/);
+
+  let page = "dashboard";
+  if (convMatch) page = "conversation";
+  else if (ticketMatch) page = "ticket";
+  else if (hash === "#/escalations") page = "escalations";
+  else if (hash === "#/kb") page = "kb";
 
   return (
     <div className="app-shell">
       <nav className="topbar">
         <a href="#/" className="logo">AgentDesk</a>
         <div className="nav-links">
-          <a href="#/" className={!hash || hash === "#/" ? "active" : ""}>
+          <a href="#/" className={page === "dashboard" ? "active" : ""}>
             Dashboard
+          </a>
+          <a href="#/escalations" className={page === "escalations" ? "active" : ""}>
+            Escalations
+          </a>
+          <a href="#/kb" className={page === "kb" ? "active" : ""}>
+            KB
           </a>
         </div>
         {health && (
@@ -55,13 +68,15 @@ export default function App() {
       </nav>
 
       <main className="main-content">
-        {convMatch ? (
+        {page === "conversation" && (
           <ConversationDetail conversationId={convMatch[1]} />
-        ) : ticketMatch ? (
-          <TicketDetail ticketId={ticketMatch[1]} />
-        ) : (
-          <Dashboard />
         )}
+        {page === "ticket" && (
+          <TicketDetail ticketId={ticketMatch[1]} />
+        )}
+        {page === "escalations" && <Escalations />}
+        {page === "kb" && <KBManager />}
+        {page === "dashboard" && <Dashboard />}
       </main>
     </div>
   );
