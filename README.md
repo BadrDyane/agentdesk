@@ -78,5 +78,5 @@ checks green.
 - [x] Phase 4 — Agent loop core
 - [x] Phase 5 — Policy DSL + validator + scorer + router
 - [x] Phase 6 — SSE streaming + operator dashboard
-- [ ] Phase 7 — Replay + prompt versioning UI + escalation queue UI + KB UI
+- [x] Phase 7 — Replay + prompt versioning UI + escalation queue UI + KB UI
 - [ ] Phase 8 — Webhook intake + Docker prod build + Railway deploy
