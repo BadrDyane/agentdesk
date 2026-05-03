@@ -8,6 +8,7 @@ from app.api.routes import tickets as tickets_router
 from app.api.routes import conversations as conversations_router
 from app.api.routes import streams as streams_router
 from app.api.routes import escalations as escalations_router
+from app.api.routes import webhooks as webhooks_router
 from app.config import settings
 from app.core.logging import configure_logging
 
@@ -28,6 +29,7 @@ app.include_router(tickets_router.router)
 app.include_router(conversations_router.router)
 app.include_router(streams_router.router)
 app.include_router(escalations_router.router)
+app.include_router(webhooks_router.router)
 
 # Sync engine is fine for a one-shot health probe. Phase 1 introduces the
 # async session for real work.
