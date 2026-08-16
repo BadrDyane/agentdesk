@@ -18,6 +18,7 @@ async def validate_draft(
     session: Session,
     draft_text: str,
     ticket_context: dict[str, Any] | None = None,
+    model: str | None = None,
 ) -> tuple[PolicyResult | None, str | None]:
     """
     Validate a draft against the active policy.
@@ -40,6 +41,7 @@ async def validate_draft(
         policy=policy_def,
         draft_text=draft_text,
         ticket_context=ticket_context,
+        model=model,
     )
 
     logger.info(

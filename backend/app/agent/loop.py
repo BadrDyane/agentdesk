@@ -3,7 +3,6 @@ Agent loop orchestrator.
 Hand-rolled ReAct loop: classify → plan → act → observe → draft → validate → score → route.
 Every step persisted to Postgres. Cost tracked from call #1.
 """
-import json
 import logging
 import time
 import uuid
@@ -39,16 +38,21 @@ from app.tools.registry import execute_tool
 logger = logging.getLogger(__name__)
 
 
-async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
+async def run_agent_loop(
+    session: Session,
+    ticket: Ticket,
+    model: str | None = None,
+) -> Conversation:
     """Run the full agent loop for a ticket."""
     loop_start = time.perf_counter()
+    selected_model = model or settings.model_primary
 
     state = AgentState(
         ticket_id=ticket.id,
         subject=ticket.subject,
         body=ticket.body,
         customer_email=ticket.customer_email,
-        model_primary=settings.model_primary,
+        model_primary=selected_model,
         max_steps=settings.max_agent_steps,
         max_cost_usd=Decimal(str(settings.max_conversation_cost_usd)),
     )
@@ -87,6 +91,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
             subject=state.subject,
             body=state.body,
             customer_email=state.customer_email,
+            model=state.model_primary,
         )
 
         state.category = classification.category
@@ -138,6 +143,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 sentiment=state.sentiment,
                 context_summary=state.get_context_summary(),
                 tools_called=tools_called_summary,
+                model=state.model_primary,
             )
 
             state.add_cost(
@@ -247,6 +253,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
             urgency=state.urgency,
             sentiment=state.sentiment,
             context_summary=state.get_context_summary(),
+            model=state.model_primary,
         )
 
         state.draft_response = draft.response_text
@@ -281,6 +288,7 @@ async def run_agent_loop(session: Session, ticket: Ticket) -> Conversation:
                 "sentiment": state.sentiment,
                 "customer_email": state.customer_email,
             },
+            model=state.model_primary,
         )
 
         validation_pass_rate = 1.0

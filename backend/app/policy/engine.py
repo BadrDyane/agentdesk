@@ -12,7 +12,7 @@ from typing import Any
 
 from app.config import settings
 from app.llm.client import LLMClient
-from app.policy.dsl import PolicyDefinition, PolicyRule, RuleType, Severity
+from app.policy.dsl import PolicyDefinition, PolicyRule, RuleType
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ async def evaluate_policy(
     policy: PolicyDefinition,
     draft_text: str,
     ticket_context: dict[str, Any] | None = None,
+    model: str | None = None,
 ) -> PolicyResult:
     """
     Evaluate a draft response against all rules in a policy.
@@ -82,7 +83,10 @@ async def evaluate_policy(
                 continue
 
             result, tokens_in, tokens_out, cost, latency = await _evaluate_llm_judge(
-                rule, draft_text, ticket_context
+                rule,
+                draft_text,
+                ticket_context,
+                model or settings.model_primary,
             )
             total_tokens_in += tokens_in
             total_tokens_out += tokens_out
@@ -183,6 +187,7 @@ async def _evaluate_llm_judge(
     rule: PolicyRule,
     draft_text: str,
     ticket_context: dict[str, Any] | None,
+    model: str,
 ) -> tuple[ViolationRecord | None, int, int, Decimal, int]:
     """
     Evaluate using an LLM judge. Returns (violation_or_none, tokens_in, tokens_out, cost, latency).
@@ -203,7 +208,7 @@ Respond with ONLY a JSON object:
 
     llm = LLMClient()
     response = await llm.complete(
-        model=settings.model_primary,
+        model=model,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Support response to evaluate:\n\n{draft_text}"},

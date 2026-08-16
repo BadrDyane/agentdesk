@@ -135,16 +135,9 @@ class ReplayOut(BaseModel):
 
 async def _run_replay_background(ticket_id: uuid.UUID, model_override: str | None) -> None:
     """Run replay in background with optional model override."""
-    import os
     from app.agent.loop import run_agent_loop
     from app.db.models import Ticket
     from app.db.session import SessionLocal
-    from app.config import settings
-
-    # Temporarily override model if requested
-    original_model = settings.model_primary
-    if model_override:
-        settings.model_primary = model_override
 
     session = SessionLocal()
     try:
@@ -154,10 +147,8 @@ async def _run_replay_background(ticket_id: uuid.UUID, model_override: str | Non
             from app.db.models import TicketStatus
             ticket.status = TicketStatus.pending
             session.flush()
-            await run_agent_loop(session, ticket)
+            await run_agent_loop(session, ticket, model=model_override)
     finally:
-        if model_override:
-            settings.model_primary = original_model
         session.close()
 
 
