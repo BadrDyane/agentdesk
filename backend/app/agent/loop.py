@@ -42,12 +42,14 @@ async def run_agent_loop(
     session: Session,
     ticket: Ticket,
     model: str | None = None,
+    conversation: Conversation | None = None,
 ) -> Conversation:
     """Run the full agent loop for a ticket."""
     loop_start = time.perf_counter()
     selected_model = model or settings.model_primary
 
     state = AgentState(
+        conversation_id=conversation.id if conversation is not None else uuid.uuid4(),
         ticket_id=ticket.id,
         subject=ticket.subject,
         body=ticket.body,
@@ -57,13 +59,20 @@ async def run_agent_loop(
         max_cost_usd=Decimal(str(settings.max_conversation_cost_usd)),
     )
 
-    conversation = Conversation(
-        id=state.conversation_id,
-        ticket_id=ticket.id,
-        status=ConversationStatus.running,
-        model_primary=state.model_primary,
-    )
-    session.add(conversation)
+    if conversation is None:
+        conversation = Conversation(
+            id=state.conversation_id,
+            ticket_id=ticket.id,
+            status=ConversationStatus.running,
+            model_primary=state.model_primary,
+        )
+        session.add(conversation)
+    else:
+        if conversation.ticket_id != ticket.id:
+            raise ValueError("Replay conversation does not belong to the ticket")
+        if conversation.status != ConversationStatus.running:
+            raise ValueError("Replay conversation is not running")
+        conversation.model_primary = state.model_primary
     session.flush()
 
     ticket.status = TicketStatus.processing

@@ -1,15 +1,26 @@
 """Conversation endpoints — trace inspection."""
+import logging
 import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import AgentStep, Conversation, ToolCall
+from app.config import settings
+from app.db.models import (
+    AgentStep,
+    Conversation,
+    ConversationStatus,
+    Ticket,
+    TicketStatus,
+    ToolCall,
+)
 from app.db.session import get_session
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
+logger = logging.getLogger(__name__)
 
 
 class StepOut(BaseModel):
@@ -133,21 +144,48 @@ class ReplayOut(BaseModel):
     message: str
 
 
-async def _run_replay_background(ticket_id: uuid.UUID, model_override: str | None) -> None:
-    """Run replay in background with optional model override."""
+async def _run_replay_background(
+    ticket_id: uuid.UUID,
+    replay_conversation_id: uuid.UUID,
+) -> None:
+    """Run a previously reserved replay conversation."""
     from app.agent.loop import run_agent_loop
-    from app.db.models import Ticket
     from app.db.session import SessionLocal
 
     session = SessionLocal()
     try:
+        replay = session.get(Conversation, replay_conversation_id)
+        if replay is None or replay.status != ConversationStatus.running:
+            return
+
         ticket = session.get(Ticket, ticket_id)
-        if ticket:
-            # Reset ticket status so the loop can process it
-            from app.db.models import TicketStatus
-            ticket.status = TicketStatus.pending
-            session.flush()
-            await run_agent_loop(session, ticket, model=model_override)
+        if ticket is None:
+            replay.status = ConversationStatus.failed
+            session.commit()
+            return
+
+        ticket.status = TicketStatus.pending
+        session.flush()
+        await run_agent_loop(
+            session,
+            ticket,
+            model=replay.model_primary,
+            conversation=replay,
+        )
+    except Exception:
+        session.rollback()
+        try:
+            replay = session.get(Conversation, replay_conversation_id)
+            if replay is not None and replay.status == ConversationStatus.running:
+                replay.status = ConversationStatus.failed
+                session.commit()
+        except Exception:
+            session.rollback()
+            logger.exception(
+                "Failed to release replay reservation",
+                extra={"conversation_id": str(replay_conversation_id)},
+            )
+        raise
     finally:
         session.close()
 
@@ -163,12 +201,27 @@ async def replay_conversation(
     conv = session.get(Conversation, conversation_id)
     if not conv:
         raise HTTPException(404, "Conversation not found")
+    if conv.status == ConversationStatus.running:
+        raise HTTPException(409, "Cannot replay a running conversation")
 
-    # The replay creates a new conversation for the same ticket
-    background_tasks.add_task(_run_replay_background, conv.ticket_id, req.model_override)
+    replay = Conversation(
+        id=uuid.uuid4(),
+        ticket_id=conv.ticket_id,
+        parent_conversation_id=conv.id,
+        status=ConversationStatus.running,
+        model_primary=req.model_override or settings.model_primary,
+    )
+    session.add(replay)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "A replay is already running for this ticket")
+
+    background_tasks.add_task(_run_replay_background, conv.ticket_id, replay.id)
 
     return ReplayOut(
-        conversation_id=conv.id,
+        conversation_id=replay.id,
         parent_conversation_id=conv.id,
         message=f"Replay started for ticket {conv.ticket_id}" +
                 (f" with model {req.model_override}" if req.model_override else ""),

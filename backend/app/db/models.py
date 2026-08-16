@@ -6,7 +6,6 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -207,6 +206,15 @@ class Conversation(Base, TimestampMixin):
     __tablename__ = "conversations"
     __table_args__ = (
         Index("ix_conversations_ticket_started", "ticket_id", "started_at"),
+        Index("ix_conversations_parent", "parent_conversation_id"),
+        Index(
+            "uq_conversations_ticket_active_replay",
+            "ticket_id",
+            unique=True,
+            postgresql_where=text(
+                "parent_conversation_id IS NOT NULL AND status = 'running'"
+            ),
+        ),
         CheckConstraint(
             "confidence IS NULL OR (confidence >= 0 AND confidence <= 1)",
             name="ck_conversations_confidence_range",
