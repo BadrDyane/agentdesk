@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { fetchJSON } from "../api/client";
+import { fetchJSON, operatorAuthHeaders } from "../api/client";
 import "../styles/kb.css";
 
 export default function KBManager() {
@@ -22,6 +22,7 @@ export default function KBManager() {
       formData.append("file", file);
       const res = await fetch("http://localhost:8000/api/kb/documents", {
         method: "POST",
+        headers: operatorAuthHeaders(),
         body: formData,
       });
       if (!res.ok) {
@@ -40,7 +41,10 @@ export default function KBManager() {
   const handleDelete = async (id, source) => {
     if (!confirm(`Delete "${source}"? This removes all chunks from the KB.`)) return;
     try {
-      await fetch(`http://localhost:8000/api/kb/documents/${id}`, { method: "DELETE" });
+      await fetch(`http://localhost:8000/api/kb/documents/${id}`, {
+        method: "DELETE",
+        headers: operatorAuthHeaders(),
+      });
       load();
     } catch (e) {
       alert("Delete failed: " + e.message);

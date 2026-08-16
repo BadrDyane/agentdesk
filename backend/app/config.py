@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     model_embedding: str = "text-embedding-3-small"
 
     webhook_hmac_secret: str = "replace-me"
-    operator_bearer_token: str = "replace-me"
+    # Empty by default so operator APIs fail closed until explicitly configured.
+    operator_bearer_token: str = ""
 
     max_agent_steps: int = 8
     max_conversation_cost_usd: float = 0.10
