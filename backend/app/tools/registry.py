@@ -3,14 +3,14 @@ Tool registry.
 Defines the available tools, their argument schemas, and dispatch functions.
 The agent planner references this registry to know what tools exist.
 """
-import asyncio
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Awaitable
 
 from app.tools.crm import crm_lookup
 from app.tools.orders import order_lookup
-from app.tools.kb_search import kb_search
+from app.tools.kb_search import KbSearchError, kb_search
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class ToolResult:
     result: dict[str, Any]
     error: str | None = None
     latency_ms: int = 0
+    cost_usd: Decimal = Decimal("0")
 
 
 # --- Tool wrappers ---
@@ -51,6 +52,7 @@ async def _kb_search_wrapper(query: str, top_k: int = 5) -> dict:
             for h in result.hits
         ],
         "embed_cost_usd": str(result.embed_cost_usd),
+        "cost_usd": str(result.embed_cost_usd),
     }
 
 
@@ -111,6 +113,22 @@ _DISPATCH: dict[str, Callable[..., Awaitable[dict]]] = {
 }
 
 
+def _explicit_result_cost(result: dict[str, Any]) -> Decimal:
+    """Return supported explicit tool cost without estimating missing costs."""
+    raw_cost = result.get("cost_usd")
+    if raw_cost is None:
+        return Decimal("0")
+    try:
+        cost = Decimal(str(raw_cost))
+    except (InvalidOperation, TypeError, ValueError):
+        logger.warning("Ignoring invalid explicit tool cost", extra={"cost_usd": raw_cost})
+        return Decimal("0")
+    if not cost.is_finite() or cost < 0:
+        logger.warning("Ignoring invalid explicit tool cost", extra={"cost_usd": raw_cost})
+        return Decimal("0")
+    return cost
+
+
 async def execute_tool(tool_name: str, args: dict[str, Any]) -> ToolResult:
     """
     Execute a tool by name with the given arguments.
@@ -144,6 +162,31 @@ async def execute_tool(tool_name: str, args: dict[str, Any]) -> ToolResult:
             args=args,
             result=result,
             latency_ms=latency_ms,
+            cost_usd=_explicit_result_cost(result),
+        )
+    except KbSearchError as e:
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        result = {
+            "embed_cost_usd": str(e.embed_cost_usd),
+            "cost_usd": str(e.embed_cost_usd),
+        }
+        logger.error(
+            "Tool failed",
+            extra={
+                "tool": tool_name,
+                "tool_args": args,
+                "error": str(e),
+                "latency_ms": latency_ms,
+                "cost_usd": str(e.embed_cost_usd),
+            },
+        )
+        return ToolResult(
+            tool_name=tool_name,
+            args=args,
+            result=result,
+            error=str(e),
+            latency_ms=latency_ms,
+            cost_usd=e.embed_cost_usd,
         )
     except Exception as e:
         latency_ms = int((time.perf_counter() - start) * 1000)

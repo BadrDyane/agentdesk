@@ -543,6 +543,7 @@ async def test_end_to_end_retrieval_evidence_reaches_drafter_and_keeps_identity(
                 }
             ],
             "embed_cost_usd": "0.000001",
+            "cost_usd": "0.000001",
         }
 
     monkeypatch.setitem(registry._DISPATCH, "kb_search", fake_kb_search)
@@ -558,6 +559,15 @@ async def test_end_to_end_retrieval_evidence_reaches_drafter_and_keeps_identity(
     assert "[0.82] security.md" in drafter_prompt
     assert "Reset links expire after fifteen minutes." in drafter_prompt
     assert conversation.final_decision == FinalDecision.autonomous_send
+    assert conversation.total_tokens_in == 400
+    assert conversation.total_tokens_out == 80
+    assert conversation.total_cost_usd == Decimal("0.000109")
+    tool_step = next(
+        step
+        for step in session.rows(AgentStep)
+        if step.step_type == AgentStepType.tool_call
+    )
+    assert tool_step.cost_usd == Decimal("0.000001")
 
 
 def test_registered_kb_capability_is_read_only_search():

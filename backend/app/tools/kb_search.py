@@ -30,6 +30,14 @@ class KbSearchResult:
     latency_ms: int
 
 
+class KbSearchError(RuntimeError):
+    """Retrieval failed after an embedding cost may already have been incurred."""
+
+    def __init__(self, message: str, embed_cost_usd: Decimal):
+        super().__init__(message)
+        self.embed_cost_usd = embed_cost_usd
+
+
 async def kb_search(query: str, top_k: int = 5) -> KbSearchResult:
     """
     Search the KB for chunks semantically similar to the query.
@@ -45,32 +53,34 @@ async def kb_search(query: str, top_k: int = 5) -> KbSearchResult:
         model=settings.model_embedding,
         texts=[query],
     )
-    query_vector = embed_response.vectors[0]
-
-    collection = get_kb_collection()
-    results = collection.query(
-        query_embeddings=[query_vector],
-        n_results=top_k,
-        include=["documents", "metadatas", "distances"],
-    )
-
-    # Chroma returns lists-of-lists (one per query); we sent one query
-    ids = results["ids"][0]
-    documents = results["documents"][0]
-    metadatas = results["metadatas"][0]
-    distances = results["distances"][0]
-
-    hits = [
-        KbSearchHit(
-            chunk_id=ids[i],
-            document_id=metadatas[i].get("document_id", ""),
-            source=metadatas[i].get("source", ""),
-            chunk_index=metadatas[i].get("chunk_index", 0),
-            text=documents[i],
-            similarity=1.0 - float(distances[i]),  # cosine distance -> similarity
+    try:
+        query_vector = embed_response.vectors[0]
+        collection = get_kb_collection()
+        results = collection.query(
+            query_embeddings=[query_vector],
+            n_results=top_k,
+            include=["documents", "metadatas", "distances"],
         )
-        for i in range(len(ids))
-    ]
+
+        # Chroma returns lists-of-lists (one per query); we sent one query
+        ids = results["ids"][0]
+        documents = results["documents"][0]
+        metadatas = results["metadatas"][0]
+        distances = results["distances"][0]
+
+        hits = [
+            KbSearchHit(
+                chunk_id=ids[i],
+                document_id=metadatas[i].get("document_id", ""),
+                source=metadatas[i].get("source", ""),
+                chunk_index=metadatas[i].get("chunk_index", 0),
+                text=documents[i],
+                similarity=1.0 - float(distances[i]),  # cosine distance -> similarity
+            )
+            for i in range(len(ids))
+        ]
+    except Exception as exc:
+        raise KbSearchError(str(exc), embed_response.cost_usd) from exc
 
     logger.info(
         "kb_search",

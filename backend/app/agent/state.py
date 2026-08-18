@@ -19,6 +19,7 @@ class ToolCallRecord:
     result: dict[str, Any]
     error: str | None = None
     latency_ms: int = 0
+    cost_usd: Decimal = Decimal("0")
 
 
 @dataclass
@@ -82,7 +83,7 @@ class AgentState:
         return [call for call in self.tool_calls if call.error is not None]
 
     def add_cost(self, tokens_in: int, tokens_out: int, cost_usd: Decimal) -> None:
-        """Track cost from an LLM call."""
+        """Track explicit execution cost and any associated LLM tokens."""
         self.total_tokens_in += tokens_in
         self.total_tokens_out += tokens_out
         self.total_cost_usd += cost_usd

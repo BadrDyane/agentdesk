@@ -202,6 +202,7 @@ async def run_agent_loop(
                     planner_action.tool_name,
                     planner_action.tool_args or {},
                 )
+                state.add_cost(0, 0, tool_result.cost_usd)
 
                 tc_record = ToolCallRecord(
                     tool_name=tool_result.tool_name,
@@ -209,9 +210,9 @@ async def run_agent_loop(
                     result=tool_result.result,
                     error=tool_result.error,
                     latency_ms=tool_result.latency_ms,
+                    cost_usd=tool_result.cost_usd,
                 )
                 state.tool_calls.append(tc_record)
-                _update_state_from_tool(state, tool_result.tool_name, tool_result.result)
 
                 tool_step = _persist_step(
                     session, conversation.id, state.step_index,
@@ -224,6 +225,7 @@ async def run_agent_loop(
                         "result": tool_result.result,
                         "error": tool_result.error,
                     },
+                    cost_usd=tool_result.cost_usd,
                     latency_ms=tool_result.latency_ms,
                 )
 
@@ -238,6 +240,7 @@ async def run_agent_loop(
                 )
                 session.add(tc_row)
                 session.flush()
+                _update_state_from_tool(state, tool_result.tool_name, tool_result.result)
                 state.step_index += 1
 
                 await _publish_event(conversation.id, "step_completed", {
