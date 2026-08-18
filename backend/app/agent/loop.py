@@ -391,6 +391,10 @@ async def run_agent_loop(
         conversation.confidence_category_multiplier = Decimal(str(confidence.category_multiplier))
 
         # --- ROUTE ---
+        tool_failures = [
+            {"tool_name": call.tool_name, "error": call.error}
+            for call in state.failed_tool_calls
+        ]
         routing = route_decision(
             confidence=confidence.final_score,
             customer_profile=state.customer_profile,
@@ -398,6 +402,7 @@ async def run_agent_loop(
             category=state.category,
             urgency=state.urgency,
             sentiment=state.sentiment,
+            tool_failures=[failure["tool_name"] for failure in tool_failures],
         )
 
         _persist_step(
@@ -407,6 +412,7 @@ async def run_agent_loop(
                 "confidence": confidence.final_score,
                 "threshold": routing.threshold,
                 "policy_passed": policy_passed,
+                "tool_failures": tool_failures,
             },
             output_data={
                 "action": routing.action,

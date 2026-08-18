@@ -73,6 +73,11 @@ class AgentState:
     def is_max_steps_reached(self) -> bool:
         return self.step_index >= self.max_steps
 
+    @property
+    def failed_tool_calls(self) -> list[ToolCallRecord]:
+        """Tool attempts that did not return a usable result."""
+        return [call for call in self.tool_calls if call.error is not None]
+
     def add_cost(self, tokens_in: int, tokens_out: int, cost_usd: Decimal) -> None:
         """Track cost from an LLM call."""
         self.total_tokens_in += tokens_in

@@ -28,6 +28,7 @@ def route_decision(
     category: str,
     urgency: str,
     sentiment: str,
+    tool_failures: list[str] | None = None,
 ) -> RoutingDecision:
     """
     Decide whether to send autonomously or escalate.
@@ -70,7 +71,25 @@ def route_decision(
             forced=True,
         )
 
-    # 4. Angry + urgent → escalate (human touch needed)
+    # 4. A failed planned tool leaves required context/evidence uncertain
+    if tool_failures:
+        failed_names = ", ".join(dict.fromkeys(tool_failures))
+        logger.info(
+            "Routing: forced escalate (tool failure)",
+            extra={"failed_tools": tool_failures},
+        )
+        return RoutingDecision(
+            action="escalate",
+            reason=(
+                f"Tool execution failed ({failed_names}); required context or evidence "
+                "may be unavailable. Requires human review."
+            ),
+            confidence=confidence,
+            threshold=threshold,
+            forced=True,
+        )
+
+    # 5. Angry + urgent → escalate (human touch needed)
     if sentiment == "angry" and urgency == "urgent":
         logger.info("Routing: forced escalate (angry + urgent)")
         return RoutingDecision(

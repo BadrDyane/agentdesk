@@ -401,6 +401,9 @@ async def test_end_to_end_auto_resolution_persists_steps_cost_and_events(monkeyp
         for step in steps
         if step.step_type in {AgentStepType.classify, AgentStepType.plan, AgentStepType.draft}
     )
+    route_step = next(step for step in steps if step.step_type == AgentStepType.route)
+    assert route_step.input["tool_failures"] == []
+    assert route_step.output["forced"] is False
     assert session.rows(Escalation) == []
     assert [event["type"] for event in events] == [
         "conversation_started",
@@ -492,8 +495,8 @@ async def test_end_to_end_tool_failure_is_persisted_then_routes_by_confidence(mo
     route_step = next(
         step for step in session.rows(AgentStep) if step.step_type == AgentStepType.route
     )
-    assert route_step.output["forced"] is False
-    assert "< threshold" in route_step.output["reason"]
+    assert route_step.output["forced"] is True
+    assert "Tool execution failed" in route_step.output["reason"]
 
 
 @pytest.mark.asyncio
