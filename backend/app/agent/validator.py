@@ -51,6 +51,7 @@ async def validate_draft(
             "policy_version": active_policy.version,
             "passed": result.passed,
             "n_violations": len(result.violations),
+            "n_evaluation_errors": len(result.evaluation_errors),
         },
     )
 

@@ -48,7 +48,18 @@ def route_decision(
             forced=True,
         )
 
-    # 2. Policy violation with block severity → escalate
+    # 2. Policy evaluation uncertainty → escalate
+    if policy_passed is None:
+        logger.info("Routing: forced escalate (policy uncertainty)")
+        return RoutingDecision(
+            action="escalate",
+            reason="Policy compliance could not be determined. Requires human review.",
+            confidence=confidence,
+            threshold=threshold,
+            forced=True,
+        )
+
+    # 3. Policy violation with block severity → escalate
     if policy_passed is False:
         logger.info("Routing: forced escalate (policy violation)")
         return RoutingDecision(
@@ -59,7 +70,7 @@ def route_decision(
             forced=True,
         )
 
-    # 3. Angry + urgent → escalate (human touch needed)
+    # 4. Angry + urgent → escalate (human touch needed)
     if sentiment == "angry" and urgency == "urgent":
         logger.info("Routing: forced escalate (angry + urgent)")
         return RoutingDecision(

@@ -301,7 +301,7 @@ async def run_agent_loop(
         )
 
         validation_pass_rate = 1.0
-        policy_passed = True
+        policy_passed: bool | None = True
 
         if policy_result is not None:
             policy_passed = policy_result.passed
@@ -334,6 +334,7 @@ async def run_agent_loop(
                         {"rule": v.rule_name, "severity": v.severity, "details": v.details}
                         for v in policy_result.violations
                     ],
+                    "evaluation_errors": policy_result.evaluation_errors,
                     "pass_rate": validation_pass_rate,
                 },
                 tokens_in=policy_result.tokens_in,

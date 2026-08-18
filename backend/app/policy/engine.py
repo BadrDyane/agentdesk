@@ -27,8 +27,9 @@ class ViolationRecord:
 
 @dataclass
 class PolicyResult:
-    passed: bool  # True if no block-severity violations
+    passed: bool | None  # True=pass, False=violation, None=evaluation uncertainty
     violations: list[ViolationRecord] = field(default_factory=list)
+    evaluation_errors: list[str] = field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: Decimal = Decimal("0")
@@ -37,6 +38,8 @@ class PolicyResult:
     @property
     def pass_rate(self) -> float:
         """Fraction of rules that passed (0.0 to 1.0)."""
+        if self.passed is None:
+            return 0.0
         if not self.violations:
             return 1.0
         block_count = sum(1 for v in self.violations if v.severity == "block")
@@ -59,6 +62,7 @@ async def evaluate_policy(
     Deterministic rules first, LLM judge last (only if deterministic pass).
     """
     violations: list[ViolationRecord] = []
+    evaluation_errors: list[str] = []
     total_tokens_in = 0
     total_tokens_out = 0
     total_cost = Decimal("0")
@@ -82,7 +86,7 @@ async def evaluate_policy(
             if rule.rule_type != RuleType.llm_judge:
                 continue
 
-            result, tokens_in, tokens_out, cost, latency = await _evaluate_llm_judge(
+            result, error, tokens_in, tokens_out, cost, latency = await _evaluate_llm_judge(
                 rule,
                 draft_text,
                 ticket_context,
@@ -95,10 +99,22 @@ async def evaluate_policy(
 
             if result is not None:
                 violations.append(result)
+            if error is not None:
+                evaluation_errors.append(error)
 
     has_blocks = any(v.severity == "block" for v in violations)
 
-    if violations:
+    if evaluation_errors:
+        logger.warning(
+            "Policy evaluation completed with uncertainty",
+            extra={
+                "n_violations": len(violations),
+                "n_evaluation_errors": len(evaluation_errors),
+                "has_blocks": has_blocks,
+                "cost_usd": str(total_cost),
+            },
+        )
+    elif violations:
         logger.info(
             "Policy evaluation completed with violations",
             extra={
@@ -110,9 +126,17 @@ async def evaluate_policy(
     else:
         logger.info("Policy evaluation passed", extra={"cost_usd": str(total_cost)})
 
+    if has_blocks:
+        passed = False
+    elif evaluation_errors:
+        passed = None
+    else:
+        passed = True
+
     return PolicyResult(
-        passed=not has_blocks,
+        passed=passed,
         violations=violations,
+        evaluation_errors=evaluation_errors,
         tokens_in=total_tokens_in,
         tokens_out=total_tokens_out,
         cost_usd=total_cost,
@@ -188,13 +212,13 @@ async def _evaluate_llm_judge(
     draft_text: str,
     ticket_context: dict[str, Any] | None,
     model: str,
-) -> tuple[ViolationRecord | None, int, int, Decimal, int]:
+) -> tuple[ViolationRecord | None, str | None, int, int, Decimal, int]:
     """
-    Evaluate using an LLM judge. Returns (violation_or_none, tokens_in, tokens_out, cost, latency).
+    Evaluate using an LLM judge. Returns violation/error plus usage metadata.
     """
     criterion = rule.config.get("criterion", "")
     if not criterion:
-        return None, 0, 0, Decimal("0"), 0
+        return None, f"Policy judge '{rule.name}' has no criterion.", 0, 0, Decimal("0"), 0
 
     system_prompt = f"""You are a policy compliance checker for a customer support system.
 
@@ -207,24 +231,38 @@ Respond with ONLY a JSON object:
 """
 
     llm = LLMClient()
-    response = await llm.complete(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Support response to evaluate:\n\n{draft_text}"},
-        ],
-        response_format={"type": "json_object"},
-        max_tokens=100,
-    )
+    try:
+        response = await llm.complete(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Support response to evaluate:\n\n{draft_text}"},
+            ],
+            response_format={"type": "json_object"},
+            max_tokens=100,
+        )
+    except Exception as exc:
+        error = f"Policy judge '{rule.name}' unavailable: {type(exc).__name__}: {exc}"
+        logger.error("Policy judge unavailable", extra={"rule": rule.name, "error": str(exc)})
+        return None, error, 0, 0, Decimal("0"), 0
 
     try:
         parsed = json.loads(response.content)
-        passes = parsed.get("passes", True)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("passes"), bool):
+            raise ValueError("response must contain a boolean 'passes' field")
+        passes = parsed["passes"]
         reason = parsed.get("reason", "")
-    except (json.JSONDecodeError, AttributeError):
-        # If judge fails to parse, treat as pass (fail-open for judge)
-        passes = True
-        reason = "Judge response unparseable, defaulting to pass."
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        error = f"Policy judge '{rule.name}' returned an invalid response: {exc}"
+        logger.error("Policy judge response invalid", extra={"rule": rule.name, "error": str(exc)})
+        return (
+            None,
+            error,
+            response.tokens_in,
+            response.tokens_out,
+            response.cost_usd,
+            response.latency_ms,
+        )
 
     violation = None
     if not passes:
@@ -237,6 +275,7 @@ Respond with ONLY a JSON object:
 
     return (
         violation,
+        None,
         response.tokens_in,
         response.tokens_out,
         response.cost_usd,

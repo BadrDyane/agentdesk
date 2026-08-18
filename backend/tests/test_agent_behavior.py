@@ -327,7 +327,7 @@ async def test_seed_policy_deterministic_block_skips_llm_judge(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_unparseable_llm_judge_is_currently_fail_open(monkeypatch):
+async def test_unparseable_llm_judge_is_fail_safe_and_retains_usage(monkeypatch):
     calls = install_llm_script(monkeypatch, "not-json")
     policy = parse_policy_yaml(
         """
@@ -343,8 +343,10 @@ rules:
 
     result = await evaluate_policy(policy, "We will fix this Friday.", model=MODEL)
 
-    assert result.passed is True
+    assert result.passed is None
     assert result.violations == []
+    assert len(result.evaluation_errors) == 1
+    assert result.pass_rate == 0.0
     assert result.cost_usd == Decimal("0.000027")
     assert len(calls) == 1
 
