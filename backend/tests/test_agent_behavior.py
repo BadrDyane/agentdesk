@@ -172,7 +172,7 @@ async def test_classifier_clamps_unknown_labels_and_preserves_usage(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_planner_malformed_json_falls_back_to_respond(monkeypatch):
+async def test_planner_malformed_json_is_fail_safe_uncertainty(monkeypatch):
     install_llm_script(monkeypatch, "not-json")
 
     action = await plan_next_action(
@@ -187,9 +187,10 @@ async def test_planner_malformed_json_falls_back_to_respond(monkeypatch):
         model=MODEL,
     )
 
-    assert action.action_type == "respond"
+    assert action.action_type == "uncertain"
     assert action.tool_name is None
-    assert "parse failed" in action.reasoning
+    assert "could not be parsed" in action.reasoning
+    assert action.planning_error is not None
     assert action.cost_usd == Decimal("0.000027")
 
 

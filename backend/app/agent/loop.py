@@ -170,6 +170,7 @@ async def run_agent_loop(
                     "tool_name": planner_action.tool_name,
                     "tool_args": planner_action.tool_args,
                     "reasoning": planner_action.reasoning,
+                    "planning_error": planner_action.planning_error,
                 },
                 model=planner_action.model,
                 tokens_in=planner_action.tokens_in,
@@ -188,6 +189,12 @@ async def run_agent_loop(
             })
 
             if planner_action.action_type == "respond":
+                break
+
+            if planner_action.action_type == "uncertain":
+                state.planning_errors.append(
+                    planner_action.planning_error or "Planner decision was uncertain."
+                )
                 break
 
             if planner_action.action_type == "tool":
@@ -402,6 +409,7 @@ async def run_agent_loop(
             category=state.category,
             urgency=state.urgency,
             sentiment=state.sentiment,
+            planning_errors=state.planning_errors,
             tool_failures=[failure["tool_name"] for failure in tool_failures],
         )
 
@@ -412,6 +420,7 @@ async def run_agent_loop(
                 "confidence": confidence.final_score,
                 "threshold": routing.threshold,
                 "policy_passed": policy_passed,
+                "planning_errors": state.planning_errors,
                 "tool_failures": tool_failures,
             },
             output_data={

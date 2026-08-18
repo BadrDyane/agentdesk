@@ -43,6 +43,9 @@ class AgentState:
     classification_reasoning: str | None = None
     classifier_certainty: float = 0.0  # 0-1, derived from model confidence
 
+    # Planner uncertainty (set when no valid tool/respond decision is available)
+    planning_errors: list[str] = field(default_factory=list)
+
     # Context gathered by tools
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     kb_context: list[dict[str, Any]] = field(default_factory=list)  # top KB hits

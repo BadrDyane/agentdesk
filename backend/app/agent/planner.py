@@ -19,10 +19,11 @@ logger = logging.getLogger(__name__)
 @dataclass
 class PlannerAction:
     """The planner's decision for the next step."""
-    action_type: str   # "tool" or "respond"
+    action_type: str   # "tool", "respond", or "uncertain"
     tool_name: str | None = None
     tool_args: dict[str, Any] | None = None
     reasoning: str = ""
+    planning_error: str | None = None
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: Decimal = Decimal("0")
@@ -110,24 +111,40 @@ async def plan_next_action(
     )
 
     llm = LLMClient()
-    response = await llm.complete(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "What is the next action?"},
-        ],
-        response_format={"type": "json_object"},
-        max_tokens=200,
-    )
+    try:
+        response = await llm.complete(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": "What is the next action?"},
+            ],
+            response_format={"type": "json_object"},
+            max_tokens=200,
+        )
+    except Exception as exc:
+        error = f"Planner unavailable: {type(exc).__name__}: {exc}"
+        logger.error("Planner unavailable", extra={"error": str(exc), "model": model})
+        return PlannerAction(
+            action_type="uncertain",
+            reasoning="Planner could not produce a decision.",
+            planning_error=error,
+            model=model,
+        )
 
     # Parse
     try:
         parsed = json.loads(response.content)
-    except json.JSONDecodeError as e:
-        logger.error("Planner returned invalid JSON", extra={"content": response.content[:300]})
+        if not isinstance(parsed, dict):
+            raise ValueError("response must be a JSON object")
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        logger.error(
+            "Planner returned invalid JSON",
+            extra={"content": str(response.content)[:300]},
+        )
         return PlannerAction(
-            action_type="respond",
-            reasoning=f"Planner JSON parse failed: {e}. Forcing respond.",
+            action_type="uncertain",
+            reasoning="Planner response could not be parsed or validated.",
+            planning_error=f"Planner response invalid: {exc}",
             tokens_in=response.tokens_in,
             tokens_out=response.tokens_out,
             cost_usd=response.cost_usd,
@@ -135,12 +152,31 @@ async def plan_next_action(
             model=response.model,
         )
 
-    action = parsed.get("action", "respond")
+    action = parsed.get("action")
     reasoning = parsed.get("reasoning", "")
 
     if action == "tool":
-        tool_name = parsed.get("tool_name", "")
-        tool_args = parsed.get("tool_args", {})
+        tool_name = parsed.get("tool_name")
+        tool_args = parsed.get("tool_args")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            error = "Planner tool action requires a non-empty tool_name."
+        elif not isinstance(tool_args, dict):
+            error = "Planner tool action requires tool_args to be an object."
+        else:
+            error = None
+
+        if error is not None:
+            logger.error("Planner returned invalid tool action", extra={"error": error})
+            return PlannerAction(
+                action_type="uncertain",
+                reasoning="Planner returned an incomplete tool decision.",
+                planning_error=error,
+                tokens_in=response.tokens_in,
+                tokens_out=response.tokens_out,
+                cost_usd=response.cost_usd,
+                latency_ms=response.latency_ms,
+                model=response.model,
+            )
 
         logger.info(
             "Planner chose tool",
@@ -162,7 +198,7 @@ async def plan_next_action(
             latency_ms=response.latency_ms,
             model=response.model,
         )
-    else:
+    elif action == "respond":
         logger.info(
             "Planner chose respond",
             extra={
@@ -180,3 +216,16 @@ async def plan_next_action(
             latency_ms=response.latency_ms,
             model=response.model,
         )
+
+    error = "Planner response requires action 'tool' or 'respond'."
+    logger.error("Planner returned invalid action", extra={"action": action})
+    return PlannerAction(
+        action_type="uncertain",
+        reasoning="Planner returned an unknown or missing action.",
+        planning_error=error,
+        tokens_in=response.tokens_in,
+        tokens_out=response.tokens_out,
+        cost_usd=response.cost_usd,
+        latency_ms=response.latency_ms,
+        model=response.model,
+    )

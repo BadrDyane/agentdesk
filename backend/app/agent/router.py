@@ -28,6 +28,7 @@ def route_decision(
     category: str,
     urgency: str,
     sentiment: str,
+    planning_errors: list[str] | None = None,
     tool_failures: list[str] | None = None,
 ) -> RoutingDecision:
     """
@@ -71,7 +72,21 @@ def route_decision(
             forced=True,
         )
 
-    # 4. A failed planned tool leaves required context/evidence uncertain
+    # 4. Planner uncertainty means no valid decision was produced
+    if planning_errors:
+        logger.info(
+            "Routing: forced escalate (planner uncertainty)",
+            extra={"n_planning_errors": len(planning_errors)},
+        )
+        return RoutingDecision(
+            action="escalate",
+            reason="Planning could not produce a valid decision. Requires human review.",
+            confidence=confidence,
+            threshold=threshold,
+            forced=True,
+        )
+
+    # 5. A failed planned tool leaves required context/evidence uncertain
     if tool_failures:
         failed_names = ", ".join(dict.fromkeys(tool_failures))
         logger.info(
@@ -89,7 +104,7 @@ def route_decision(
             forced=True,
         )
 
-    # 5. Angry + urgent → escalate (human touch needed)
+    # 6. Angry + urgent → escalate (human touch needed)
     if sentiment == "angry" and urgency == "urgent":
         logger.info("Routing: forced escalate (angry + urgent)")
         return RoutingDecision(
