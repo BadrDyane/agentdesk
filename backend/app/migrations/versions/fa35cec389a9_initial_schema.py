@@ -216,4 +216,18 @@ def downgrade() -> None:
     op.drop_table('kb_documents')
     op.drop_index(op.f('ix_customers_email'), table_name='customers')
     op.drop_table('customers')
+
+    # PostgreSQL named enum types outlive their tables unless explicitly removed.
+    # All dependent columns are gone at this point, so no CASCADE is required.
+    for enum_name in (
+        'agent_step_type',
+        'conversation_status',
+        'escalation_status',
+        'final_decision',
+        'plan_tier',
+        'policy_violation_severity',
+        'ticket_channel',
+        'ticket_status',
+    ):
+        postgresql.ENUM(name=enum_name).drop(op.get_bind(), checkfirst=True)
     # ### end Alembic commands ###
