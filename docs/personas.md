@@ -1,12 +1,13 @@
-# AgentDesk — Locked Seed Personas
+# AgentDesk — Fictional Demo Personas
 
 Fictional company: **Heliograph** — team scheduling SaaS.
 Plans: Starter ($12/user/mo), Team ($24/user/mo), Business ($48/user/mo).
 Core features: shared calendars, shift scheduling, time-off requests,
 Slack/Google Calendar integrations.
 
-This file is the source of truth for seed data. Phase 3 implements
-against exactly this list. Do not modify without updating seed code.
+This file documents the fictional Heliograph identities and scenarios used by
+AgentDesk's deterministic demo data. Keep it aligned with the in-repository
+CRM and order fixtures.
 
 ---
 
@@ -40,7 +41,7 @@ against exactly this list. Do not modify without updating seed code.
 9. Leilani Park — recent invoice, paid, 12 seats × Business monthly
 10. Raj Mehta — recent invoice, paid, Starter monthly
 
-## Demo tickets (6) — scripted for Phase 6 live demo
+## Demo tickets (6)
 
 1. **Raj Mehta** — "I forgot my password again, can you help me reset it?"
    → Expected: autonomous-send, high confidence

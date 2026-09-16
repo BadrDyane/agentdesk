@@ -1,435 +1,301 @@
-# AgentDesk — Agentic AI for Customer Support Operations
+# AgentDesk
 
-> Autonomous multi-step AI agent that handles inbound customer support end-to-end: classifies, researches, drafts, validates, and either resolves or escalates — with full reasoning trace and live operator dashboard.
+AgentDesk is an independently built AI-assisted customer-support operations demo and reference implementation by [Badr Dyane](https://github.com/BadrDyane). It exposes an explicit, inspectable pipeline that classifies a ticket, plans work, uses retrieval or demo tools, drafts and validates a response, scores confidence, and routes the draft to an internal auto-resolution state or a human-review escalation.
 
-![Dashboard](docs/screenshots/dashboard.png)
+AgentDesk is a portfolio project, not a deployed SaaS or a proven production system. Its CRM and order tools are deterministic demo adapters; it has no live CRM, billing, helpdesk, or outbound customer-message delivery integration.
 
----
+![AgentDesk dashboard using fictional Heliograph demo data](docs/screenshots/dashboard.png)
 
-## The Problem
+## What it demonstrates
 
-Small and mid-sized businesses drown in repetitive support tickets — password resets, billing questions, plan changes, integration help. Hiring support staff costs $40K+/year. Existing chatbot solutions are either too dumb (rule-based bots that frustrate customers), too opaque (black-box AI with no audit trail), or too expensive (enterprise platforms with seat-based pricing).
+- Explicit agent orchestration without an agent framework
+- PostgreSQL persistence for tickets, conversations, traces, policies, and replay lineage
+- Chroma-backed knowledge-base retrieval with OpenAI embeddings when configured
+- Structured decision traces with model, token, latency, tool-call, policy, and cost metadata
+- Deterministic policy checks plus bounded LLM policy evaluation
+- Fail-safe routing when the planner or policy result is uncertain, or a tool failure remains unresolved
+- Confidence-based routing to an internal auto-resolution state or operator escalation
+- Per-execution replay model selection and a PostgreSQL-backed in-flight replay invariant
+- Separate operator bearer-token and webhook HMAC boundaries
+- Deterministic tests plus real PostgreSQL 15 integration verification
 
-**AgentDesk is a transparent, auditable AI agent** that integrates with a company's knowledge base and customer data, handles 60–80% of tickets autonomously, and hands off cleanly when it can't.
+## Operator workflow
 
----
+A ticket enters through the operator API or the independently authenticated webhook. The backend persists the ticket, executes the agent pipeline, emits process-local Server-Sent Events (SSE), and records the resulting trace. High-confidence drafts that clear the configured safeguards reach an internal `autonomous_send` decision state; other drafts enter the operator escalation queue.
 
-## How It Works
+`autonomous_send` is a routing decision inside AgentDesk. This repository does not send email or deliver a response to a customer-facing system.
 
-AgentDesk implements a **hand-rolled ReAct agent loop** (no LangChain, no frameworks) with explicit reasoning, tool use, and policy validation at every step:
+### Structured conversation trace
 
+![Conversation decision trace with fictional demo identity and example demo output](docs/screenshots/conversation-trace.png)
+
+### Human-review escalation
+
+![Escalation queue using fictional Heliograph demo data](docs/screenshots/escalation-queue.png)
+
+### Knowledge-base management
+
+![Knowledge-base manager showing fictional Heliograph documents](docs/screenshots/kb-manager.png)
+
+## Agent pipeline
+
+```text
+classify
+   ↓
+plan → tool call → observe ─┐
+   ↑                       │
+   └───────────────────────┘
+   ↓
+draft
+   ↓
+validate / policy
+   ↓
+confidence
+   ↓
+route → internal auto-resolution state or human review
 ```
-Ticket arrives
-    ↓
-┌─ CLASSIFY ─── category, urgency, sentiment
-│
-├─ PLAN ──────── "What should I do next?"
-│   ↓
-├─ ACT ────────── Call tools (KB search, CRM lookup, order history)
-│   ↓
-├─ OBSERVE ────── Update context with tool results
-│   ↓
-│   (loop back to PLAN until ready to respond)
-│
-├─ DRAFT ──────── Generate customer-facing response grounded in context
-│
-├─ VALIDATE ───── Check draft against configurable policy rules
-│
-├─ SCORE ──────── Compute confidence from 3 components
-│
-└─ ROUTE ──────── Autonomous send (high confidence) or escalate (low/policy fail)
-```
 
-Every step is logged, costed, and visible in the operator dashboard in real time via Server-Sent Events.
+Each stage produces a structured execution record rather than exposing hidden chain-of-thought. The persisted trace includes stage inputs/outputs, selected model, token usage, explicit execution cost, latency, tool calls, policy results, confidence, and final routing decision.
 
----
+The tested fail-safe boundaries are intentionally conservative:
 
-## Key Features
+- structurally invalid or unavailable planner output prevents auto-resolution;
+- an uncertain LLM policy-judge result prevents auto-resolution;
+- a confirmed blocking policy violation escalates;
+- a retained unresolved tool failure prevents auto-resolution; and
+- existing hard rules and confidence thresholds can independently require escalation.
 
-### Agentic Reasoning Loop
-Hand-rolled ReAct loop with full control over planning, tool dispatch, state management, and termination. No framework abstractions hiding the logic — every line is auditable.
+These controls are engineering safeguards for this demo, not a claim of comprehensive AI safety or regulatory compliance.
 
-### Tool Use
-Three tools the agent calls autonomously based on ticket context:
-- **KB Search** — semantic search over company documentation (ChromaDB + OpenAI embeddings)
-- **CRM Lookup** — customer profile, plan, tenure, account flags
-- **Order Lookup** — billing history, payment status, chargebacks
+## Tools and retrieval
 
-### Policy Engine
-YAML-based policy DSL with 5 rule types:
-- `forbid_phrases` — block responses containing banned text
-- `require_phrases` — ensure responses include required elements
-- `max_response_length` — enforce length limits
-- `forbid_promises_above` — catch dollar-value commitments
-- `llm_judge` — LLM-based semantic policy check (e.g., "must not promise delivery dates")
+### Implemented capabilities
 
-Deterministic rules run first (zero cost). LLM judge runs only if deterministic rules pass.
+- **Knowledge-base retrieval:** documents are chunked, embedded through the configured OpenAI boundary, indexed in ChromaDB, and represented in PostgreSQL as the operational source of truth.
+- **OpenAI chat and embeddings:** a direct HTTP client is used when valid API access is configured.
+- **PostgreSQL persistence:** operational state, traces, replay lineage, policies, escalations, and KB metadata are stored through SQLAlchemy and Alembic migrations.
 
-### Confidence-Based Routing
-Three-component confidence score determines autonomous send vs. escalation:
-- **Classifier certainty** (20% weight)
-- **Retrieval relevance** (40% weight) — mean similarity of KB hits
-- **Validation pass rate** (40% weight) — fraction of policy rules passed
+### Deterministic demo adapters
 
-Per-category multipliers adjust effective thresholds (password resets auto-resolve more easily than billing disputes).
+- **CRM lookup:** reads fictional Heliograph customer profiles from an in-repository deterministic fixture.
+- **Order lookup:** reads fictional Heliograph billing records from an in-repository deterministic fixture.
 
-Hard escalation rules override confidence: fraud-flagged accounts, policy violations, angry+urgent tickets always escalate regardless of score.
+### Not implemented
 
-### Real-Time Operator Dashboard
-Live SSE streaming shows every agent decision as it happens. No polling, no refresh — steps appear in the feed the moment they complete.
+- Live CRM connector
+- Live billing or payment connector
+- Helpdesk connector
+- Outbound email or customer-message delivery
 
-![Conversation Trace](docs/screenshots/conversation-trace.png)
+The tool registry provides extension points, but those external integrations are not part of this repository.
 
-### Escalation Queue
-Escalated tickets land in a human review queue with:
-- The AI's draft response pre-filled in an editor
-- Full reasoning trace (why it escalated)
-- One-click resolve or dismiss
+## Policy, confidence, and escalation
 
-![Escalation Queue](docs/screenshots/escalation-queue.png)
+The policy engine supports deterministic checks for forbidden/required phrases, response length, and bounded monetary promises, plus an optional LLM judge for semantic criteria. Deterministic checks run first. LLM-judge uncertainty is represented separately from a confirmed pass or violation and routes fail-safe.
 
-### Knowledge Base Management
-Upload, list, and delete documentation. Documents are chunked (400-token windows with overlap), embedded via OpenAI, and stored in both PostgreSQL (source of truth) and ChromaDB (vector search).
+Routing combines classifier certainty, retrieval relevance, and validation results with category-aware thresholds. Hard conditions—such as blocking policy outcomes or configured risk rules—override confidence. Escalated tickets appear in an operator queue with the draft and decision trace available for review.
 
-![KB Manager](docs/screenshots/kb-manager.png)
+## Replay
 
-### Cost Tracking
-Every LLM call is tracked to 6 decimal places. Per-conversation cost breakdown shows exactly where tokens are spent. Hard cost budgets prevent runaway agent loops.
+The backend replay endpoint creates a child conversation with immediate-parent lineage and optional per-execution model selection. Source conversations remain unchanged, and each replay receives its own persisted trace and accounting. A PostgreSQL partial unique index allows only one running replay for a ticket at a time; real concurrent transactions were used to verify this invariant.
 
-### Conversation Replay
-Re-run any past ticket against a different model or prompt version. Creates a child conversation linked to the original — side-by-side comparison without mutating history.
+Replay execution uses in-process background work. There is no replay-comparison UI, durable job queue, or automatic recovery workflow for a stale running reservation after process loss.
 
-### Webhook Intake
-HMAC-SHA256 signed webhook endpoint for receiving tickets from external systems (email forwarding, Zapier, CRM integrations). Built-in idempotency via external_id deduplication.
+## Observability and execution cost
 
----
+AgentDesk persists:
+
+- `AgentStep` records for pipeline stages;
+- `ToolCall` records for tool arguments, results, failures, latency, and explicit tool cost;
+- policy violations and uncertainty outcomes;
+- model and prompt-version references;
+- token counts, latency, confidence, and final decision; and
+- per-conversation execution-cost totals.
+
+Recorded cost is derived from provider-reported token usage and the repository's static model-pricing table, plus explicit supported tool costs such as KB embedding usage. It excludes hosting, PostgreSQL, ChromaDB, CPU, memory, network, monitoring, and human-review costs. It is accounting evidence, not a business-savings or ROI estimate.
 
 ## Architecture
 
-```
-┌──────────────────┐         ┌──────────────────────────────────────┐
-│  Operator UI     │◄──SSE──│         FastAPI Backend               │
-│  (React + Vite)  │         │                                      │
-└──────────────────┘         │  ┌────────────────────────────────┐  │
-                             │  │         Agent Loop              │  │
-┌──────────────────┐         │  │  classify → plan → act →       │  │
-│  Webhook /       │────────►│  │  observe → draft → validate → │  │
-│  API Intake      │         │  │  score → route                 │  │
-└──────────────────┘         │  └───────────────┬────────────────┘  │
-                             │                  │                   │
-                             │  ┌───────────────▼────────────────┐  │
-                             │  │  Tool Registry                 │  │
-                             │  │  kb_search ▪ crm ▪ orders      │  │
-                             │  └───────────────┬────────────────┘  │
-                             └──────────────────┼──────────────────┘
-                                                │
-                  ┌─────────────────┬───────────┼───────────┐
-                  ▼                 ▼           ▼           ▼
-           ┌──────────┐     ┌──────────┐  ┌────────┐  ┌─────────┐
-           │ ChromaDB │     │PostgreSQL│  │ OpenAI │  │ Policy  │
-           │  (KB)    │     │ (state)  │  │  API   │  │ Engine  │
-           └──────────┘     └──────────┘  └────────┘  └─────────┘
-```
+See [docs/architecture.md](docs/architecture.md) for the reviewable Mermaid diagram, trust boundaries, persistence model, and implemented/demo/not-implemented legend.
 
----
+At runtime, the trusted operator browser calls bearer-protected FastAPI routes over REST and fetch-based SSE. External webhook callers use a separate HMAC-SHA256 boundary. PostgreSQL is the operational system of record; ChromaDB is the vector index; OpenAI is a configured external provider; CRM and order lookups are deterministic demo adapters. The SSE event bus is in-process, single-worker, and non-durable.
 
-## Tech Stack
+## Technology stack
 
-| Layer | Technology |
-|-------|-----------|
-| **Backend** | FastAPI (Python 3.11), Pydantic v2, SQLAlchemy 2.0, Alembic |
-| **Frontend** | React 18 + Vite, pure CSS variables, Server-Sent Events |
-| **Databases** | PostgreSQL 15 (state, logs, conversations), ChromaDB (KB embeddings) |
-| **AI** | OpenAI GPT-4o-mini (primary), GPT-4o (escalation), text-embedding-3-small |
-| **Infrastructure** | Docker Compose, multi-stage Dockerfile (dev + prod targets) |
+| Area | Technology and verified scope |
+|---|---|
+| Backend | Python 3.11, FastAPI 0.115.x, Pydantic 2, SQLAlchemy 2, Alembic |
+| Frontend | React 19.2.4, Vite 8, JavaScript, CSS |
+| Persistence | PostgreSQL 15 family; integration verification used PostgreSQL 15.17 |
+| Retrieval | ChromaDB vector index and OpenAI `text-embedding-3-small` when configured |
+| Models | Configurable OpenAI-compatible chat boundary; defaults name `gpt-4o-mini` and `gpt-4o` |
+| Streaming | Fetch-based SSE over an in-process `EventBus` |
+| Testing | pytest, pytest-asyncio, guarded real-PostgreSQL integration tests, Ruff, ESLint, Vite build |
+| Local infrastructure | Docker Compose for PostgreSQL, ChromaDB, and the development backend |
 
-No UI libraries. No LangChain. No abstractions hiding the reasoning. Every architectural decision is intentional and documented.
-
----
-
-## Demo: Heliograph Support Agent
-
-AgentDesk ships with a complete demo for **Heliograph**, a fictional team scheduling SaaS. The demo includes:
-
-- **6 knowledge base documents** covering onboarding, billing, plans, integrations, troubleshooting, and cancellation policy
-- **12 customer personas** with realistic profiles (happy customers, churned users, fraud-flagged accounts, plan upgrade requests)
-- **10 billing records** with various statuses (paid, failed, chargeback, canceled)
-- **6 scripted demo tickets** designed to showcase different agent behaviors
-
-### Demo Scenarios
-
-| Ticket | Customer | Expected Outcome |
-|--------|----------|-----------------|
-| "I forgot my password again" | Raj Mehta (repeat resets) | ✅ Auto-resolved — KB-grounded response + password manager suggestion |
-| "How do I connect Slack?" | Sarah Chen (Business plan) | ✅ Auto-resolved — integration docs pulled from KB |
-| "I want a full refund" | Marcus Tran (canceled) | ⚠️ Escalated — refund policy requires human judgment |
-| "Update billing email" | Priya Shah (fraud-flagged) | ⚠️ Escalated — fraud flag forces human review |
-| "We need SSO" | Anya Volkov (Team plan) | ✅ Auto-resolved — KB explains SSO is Business-tier |
-| "Double booking AGAIN" | Leilani Park (angry) | ⚠️ Escalated — angry sentiment + urgent priority |
-
----
-
-## AI Draft Quality
-
-The agent doesn't just retrieve information — it synthesizes context from multiple tools into a natural, professional response. Here's a real output for Raj's password reset:
-
-![Draft Response](docs/screenshots/draft-response.png)
-
-The agent used the CRM profile (noted Raj's 3 resets this month) AND the KB docs (password reset steps from troubleshooting guide) to write a response that both answers the immediate question and addresses the underlying pattern.
-
----
-
-## Local Development
+## Local setup
 
 ### Prerequisites
 
-- Docker Desktop
-- Node.js 20+
-- Python 3.11 (for IDE autocomplete only — backend runs in Docker)
+- Docker Desktop with Docker Compose
+- Node.js 20.19+ or 22.12+ (matching Vite 8's engine requirement)
+- A valid OpenAI API key for normal agent execution and KB ingestion
 
-### First-Time Setup
+The application has no offline model fallback. The deterministic test suite does not make live OpenAI or Chroma calls, but normal agent and KB workflows require configured external access.
+
+### 1. Configure backend and frontend environments
+
+From the repository root in PowerShell:
 
 ```powershell
-# 1. Clone
-git clone https://github.com/BadrDyane/agentdesk.git
-cd agentdesk
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
 
-# 2. Configure environment
-cd backend
-Copy-Item .env.example .env
-# Edit .env — add your OPENAI_API_KEY
-cd ..
+Edit the two untracked files before starting the application:
 
-# 3. Start infrastructure + backend
+- Set `OPENAI_API_KEY` in `backend/.env` to a valid key.
+- Generate a strong random operator token. Set the same value as `OPERATOR_BEARER_TOKEN` in `backend/.env` and `VITE_OPERATOR_BEARER_TOKEN` in `frontend/.env`.
+- Generate a different strong random value for `WEBHOOK_HMAC_SECRET` in `backend/.env`.
+
+Do not reuse the operator token as the webhook secret. A blank operator token or the legacy `replace-me` value fails closed. The example webhook value is public and must be replaced before webhook use. These `.env` files are ignored by Git; never commit them.
+
+### 2. Start the local services and backend
+
+```powershell
 docker compose build backend
-docker compose up -d
-
-# 4. Run database migrations
+docker compose up -d postgres chroma backend
 docker compose exec backend alembic upgrade head
+```
 
-# 5. Seed the knowledge base
-docker compose exec backend python -m app.scripts.seed_kb
+This Compose topology is for local development. It starts the backend with reload enabled and does not provide a production deployment, TLS termination, secret manager, durable job queue, or multi-worker event transport.
 
-# 6. Seed the support policy
+### 3. Seed the fictional demo
+
+```powershell
 docker compose exec backend python -m app.scripts.seed_policy
+docker compose exec backend python -m app.scripts.seed_kb
+```
 
-# 7. Start the frontend (separate terminal)
-cd frontend
-npm install
+Policy seeding writes the fictional Heliograph support policy to PostgreSQL. KB seeding reads the six files in `docs/kb/`, calls the configured embedding provider, stores KB metadata/chunks in PostgreSQL, and writes vectors to ChromaDB. CRM and order fixtures are already defined in the deterministic demo adapters and require no external service.
+
+### 4. Start the frontend
+
+In a separate PowerShell terminal:
+
+```powershell
+Set-Location frontend
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` — you should see the AgentDesk dashboard.
+Open `http://localhost:5173`. The frontend calls the backend at `http://localhost:8000`.
 
-### Submit a Test Ticket
+## Authentication and security boundaries
+
+### Operator API
+
+Ticket, conversation, replay, escalation, KB, and SSE operator routes require one configured shared bearer token. The frontend attaches `VITE_OPERATOR_BEARER_TOKEN` to REST and fetch-based SSE requests.
+
+Vite embeds this value in the browser bundle. This design is suitable only for a trusted local/operator-demo context. It is not production multi-user authentication, RBAC, tenancy, session management, or secret isolation.
+
+### Webhook intake
+
+`POST /api/webhooks/intake` uses a separate HMAC-SHA256 signature over the raw request body and supports external-ID deduplication backed by a database uniqueness constraint. It does not use the operator bearer token.
+
+The public example secret is not secure. Configure a distinct random `WEBHOOK_HMAC_SECRET` before calling the endpoint.
+
+For vulnerability reporting, see [SECURITY.md](SECURITY.md).
+
+## Verification
+
+Accepted engineering verification at commit `7a86f603708ede2ce0171ddf2c35ab18a01e25a1`:
+
+- **94 deterministic/unit backend tests passed** without live external services.
+- **8 PostgreSQL integration tests passed** against an isolated disposable PostgreSQL 15.17 database.
+- **102 combined backend tests passed** in one run with no skips.
+- Frontend lint and production build passed.
+- Python compile/import checks passed.
+- Changed-file Ruff and `git diff --check` passed.
+- Alembic upgrade → downgrade → re-upgrade and offline SQL generation passed.
+- The PostgreSQL suite verified schema/catalog state, ORM persistence, replay lineage, concurrent replay uniqueness, rollback recovery, and a deterministic persisted agent trace.
+
+### Deterministic/unit backend suite
 
 ```powershell
-docker compose exec backend python -m app.scripts.submit_ticket "I forgot my password" "Can you help me reset it? This is the third time this month." "raj.mehta@example.com"
+Set-Location backend
+python -m pytest tests --ignore=tests/integration -q
 ```
 
-Watch the dashboard — events stream in real time as the agent classifies, plans, calls tools, drafts, validates, scores, and routes.
+### PostgreSQL integration suite
 
-### Webhook Example
+The integration suite runs migrations and teardown. Use **only a new, empty, disposable PostgreSQL 15 database**. Never point these commands at the normal `agentdesk` database or any database containing data you need.
+
+The guard requires:
+
+- `AGENTDESK_TEST_DATABASE_URL` to be present;
+- `DATABASE_URL` to exactly match it;
+- the `postgresql+psycopg` driver;
+- a database name containing `test` and not equal to `postgres`, `agentdesk`, `template0`, or `template1`; and
+- an empty database before migrations.
+
+Example environment shape—replace every bracketed field with credentials for a disposable local test database:
 
 ```powershell
-# Generate HMAC signature and send webhook
-docker compose exec backend python -c "
-import hmac, hashlib, json, httpx
-payload = json.dumps({
-    'subject': 'Payment failed',
-    'body': 'My card was declined',
-    'customer_email': 'fatima.alrashid@example.com',
-    'external_id': 'ext-001'
-})
-sig = hmac.new(b'replace-me', payload.encode(), hashlib.sha256).hexdigest()
-r = httpx.post('http://localhost:8000/api/webhooks/intake',
-    content=payload,
-    headers={'Content-Type': 'application/json', 'X-Webhook-Signature': sig},
-    timeout=10)
-print(r.status_code, r.text)
-"
+$env:AGENTDESK_TEST_DATABASE_URL = 'postgresql+psycopg://<test-user>:<test-password>@127.0.0.1:<port>/agentdesk_test'
+$env:DATABASE_URL = $env:AGENTDESK_TEST_DATABASE_URL
+$env:OPENAI_API_KEY = 'test-placeholder-not-used-by-integration-suite'
+$env:OPERATOR_BEARER_TOKEN = 'test-placeholder-not-used-outside-tests'
+
+python -m pytest tests/integration -q
+python -m pytest -q
 ```
 
-### Common Commands
+The integration tests use deterministic model/tool behavior and do not call OpenAI. Expected results are 8 integration cases and 102 combined cases.
+
+### Frontend checks
 
 ```powershell
-# View backend logs
-docker compose logs backend --tail 50 -f
-
-# Run a specific ticket through the agent
-docker compose exec backend python -m app.scripts.run_ticket <ticket-id>
-
-# Access the database
-docker exec agentdesk-postgres psql -U agentdesk -d agentdesk
-
-# Rebuild backend (after pyproject.toml changes)
-docker compose build --no-cache backend
-docker compose up -d --force-recreate backend
+Set-Location frontend
+npm ci
+npm run lint
+npm run build
 ```
 
-### Ports
+These results do not represent load testing, penetration testing, browser end-to-end testing, live OpenAI reliability, live CRM/billing reliability, or distributed-system guarantees.
 
-| Service | Port |
-|---------|------|
-| Frontend (Vite) | 5173 |
-| Backend (FastAPI) | 8000 |
-| PostgreSQL | 5433 |
-| ChromaDB | 8010 |
+## Demo scope and limitations
 
----
+- Heliograph, its personas, orders, KB documents, and all `example.com` identities are fictional material created for AgentDesk.
+- CRM and order tools are deterministic fixtures, not live integrations.
+- Normal chat and embedding paths require configured OpenAI access; KB retrieval requires ChromaDB.
+- No outbound response-delivery connector is implemented.
+- Operator authentication is a shared-token boundary for a trusted context, not a multi-tenant identity system.
+- SSE uses a process-local, non-durable event bus intended for a single backend worker.
+- Background agent/replay work is in-process rather than a durable job system.
+- There is no automation-rate, ROI, load, provider-reliability, or response-quality benchmark.
+- Replay is a backend capability with persisted traces; there is no replay-comparison UI.
 
-## API Reference
+## Repository layout
 
-### Tickets
-- `POST /api/tickets/` — create ticket (triggers agent loop)
-- `GET /api/tickets/` — list tickets
-- `GET /api/tickets/{id}` — get ticket detail
-
-### Conversations
-- `GET /api/conversations/{id}` — full trace with steps and tool calls
-- `GET /api/conversations/by-ticket/{ticket_id}` — conversations for a ticket
-- `POST /api/conversations/{id}/replay` — replay with optional model override
-
-### Escalations
-- `GET /api/escalations/` — list escalation queue
-- `GET /api/escalations/{id}` — escalation detail
-- `POST /api/escalations/{id}/resolve` — resolve or dismiss
-
-### Knowledge Base
-- `POST /api/kb/documents` — upload document (multipart)
-- `GET /api/kb/documents` — list documents
-- `DELETE /api/kb/documents/{id}` — delete document + chunks
-
-### Webhooks
-- `POST /api/webhooks/intake` — HMAC-signed ticket intake
-
-### Streaming
-- `GET /api/streams/dashboard` — SSE global event stream
-- `GET /api/streams/conversations/{id}` — SSE per-conversation stream
-
-### Health
-- `GET /health` — system health check
-
----
-
-## Project Structure
-
-```
+```text
 agentdesk/
-├── docker-compose.yml          # Postgres + ChromaDB + Backend
+├── backend/                 FastAPI app, agent pipeline, migrations, tests
+├── frontend/                React/Vite trusted-operator demo UI
 ├── docs/
-│   ├── personas.md             # 12 locked customer personas
-│   ├── kb/                     # Heliograph knowledge base (6 docs)
-│   └── screenshots/            # README screenshots
-├── backend/
-│   ├── Dockerfile              # Multi-stage (dev + prod targets)
-│   ├── pyproject.toml
-│   ├── alembic.ini
-│   └── app/
-│       ├── main.py             # FastAPI app, router wiring
-│       ├── config.py           # Pydantic settings from .env
-│       ├── core/               # Structured JSON logging
-│       ├── db/                 # SQLAlchemy models, session, migrations
-│       ├── llm/                # Direct REST OpenAI client + pricing
-│       ├── kb/                 # Chunker, ingest pipeline, Chroma client
-│       ├── tools/              # Tool registry, kb_search, CRM, orders
-│       ├── agent/              # Classifier, planner, drafter, validator,
-│       │                       # scorer, router, state, loop orchestrator
-│       ├── policy/             # YAML DSL parser + evaluation engine
-│       ├── prompts/            # Prompt template registry
-│       ├── streaming/          # Abstract EventBus + in-process impl
-│       ├── api/routes/         # REST + SSE endpoints
-│       └── scripts/            # CLI tools (seed, submit, run, smoke tests)
-└── frontend/
-    ├── package.json
-    └── src/
-        ├── App.jsx             # Hash router, nav bar
-        ├── api/                # HTTP client + SSE subscriptions
-        ├── pages/              # Dashboard, TicketDetail, Escalations,
-        │                       # ConversationDetail, KBManager
-        └── styles/             # Pure CSS (dark theme, CSS variables)
+│   ├── architecture.md      Architecture and boundary diagram
+│   ├── kb/                  Fictional Heliograph knowledge base
+│   ├── personas.md          Fictional demo personas and orders
+│   └── screenshots/         Fictional demonstration captures
+├── ASSETS.md                Demo and asset provenance
+├── SECURITY.md              Private security-reporting guidance
+└── docker-compose.yml       Local PostgreSQL, ChromaDB, and backend
 ```
 
----
+## Authorship
 
-## Design Decisions
-
-### Why no LangChain?
-LangChain hides reasoning behind abstractions that are pleasant to write and miserable to debug. For a system whose core value is transparency and auditability, every loop iteration, every tool call, every state transition must be readable top-to-bottom. 200 extra lines of code for full control over behavior, debugging, and cost tracking.
-
-### Why direct OpenAI REST calls?
-The OpenAI Python SDK has SSL/httpx issues on Windows and adds an unnecessary abstraction layer. Direct REST via httpx gives us exact control over the request/response cycle and makes cost tracking trivial — we have the raw usage data at call time.
-
-### Why PostgreSQL + ChromaDB (not just ChromaDB)?
-PostgreSQL is the system of record. ChromaDB is a vector search index. If Chroma gets out of sync, we re-derive from Postgres. Chunk text, document metadata, and all operational data live in Postgres. Chroma only holds embeddings and is treated as a cache that happens to support similarity search.
-
-### Why in-process EventBus?
-v1 runs a single uvicorn worker. An in-process asyncio pub/sub bus is sufficient and avoids a Redis dependency. The bus is built against an abstract interface — swapping to Redis pub/sub for multi-worker deployments is a one-file change.
-
-### Why confidence breakdown stored on conversations?
-Raw component scores (classifier, retrieval, validation) are persisted alongside the final confidence score. After 20-30 real runs, this data lets us empirically tune the formula weights instead of guessing.
-
----
-
-## Cost Analysis
-
-Typical per-ticket cost breakdown (gpt-4o-mini):
-
-| Step | Tokens | Cost |
-|------|--------|------|
-| Classify | ~350 | $0.000076 |
-| Plan (2-3 calls) | ~1500 | $0.000350 |
-| KB Embed | ~10 | $0.000000 |
-| Draft | ~700 | $0.000170 |
-| LLM Judge | ~200 | $0.000046 |
-| **Total** | **~2800** | **$0.000650** |
-
-That's **$0.65 per 1,000 tickets**. A human support agent costs ~$20/hour and handles ~8-10 tickets/hour. AgentDesk resolves the easy 60-80% for pennies.
-
----
-
-## What This Project Demonstrates
-
-- **Agentic system design** — planning loops, tool use, state management, termination guards
-- **Production AI engineering** — cost control, observability, validation, fallbacks
-- **Hand-rolled orchestration** — no frameworks, full understanding of every line
-- **Real-time systems** — SSE streaming, async event bus
-- **Policy-as-code** — declarative guardrails, separation of business logic from prompts
-- **Operational maturity** — structured logging, cost tracking, conversation replay, audit trails
-
-This isn't a chatbot wrapper. It's a system that demonstrates the engineer can ship AI products that businesses actually trust in production.
-
----
-
-## Freelance Service Angle
-
-**Custom AI Agent Development — $2,500–$8,000 per build**
-
-AgentDesk is the foundation for a productized service offering:
-- Discovery call to map client's ticket categories and policies
-- 1-week build customizing the agent to client's KB and CRM
-- 2-week supervised rollout with confidence threshold tuning
-- Optional retainer for monitoring, prompt updates, and policy adjustments
-
-Target clients: SMB e-commerce, bootstrapped SaaS, agencies looking to white-label support automation.
-
----
-
-## Future Extensions
-
-- Server-Sent Events dashboard with per-conversation live trace
-- Multi-channel intake (Slack, WhatsApp, Intercom)
-- Active learning loop — escalated tickets become training data
-- Self-hosted LLM option (Llama 3.1) for privacy-sensitive clients
-- A/B testing framework for prompts and models
-- SLA-aware routing — prioritize by customer tier
-
----
+AgentDesk was independently designed and built from the ground up by **Badr Dyane**. It is not sponsored by, derived from, or presented on behalf of a client, employer, educational institution, or customer.
 
 ## License
 
-This project is part of a professional portfolio. All rights reserved.
-
----
-
-**Built by [Badr Dyane](https://github.com/BadrDyane)** — Full-Stack AI & Automation Engineer
+AgentDesk is available under the [MIT License](LICENSE).

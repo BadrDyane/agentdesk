@@ -1,16 +1,24 @@
-# React + Vite
+# AgentDesk operator frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This directory contains the React 19.2.4 and Vite 8 operator interface for the AgentDesk demo. It displays the dashboard, structured conversation traces, escalation queue, and knowledge-base manager.
 
-Currently, two official plugins are available:
+## Configuration
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```powershell
+Copy-Item .env.example .env
+```
 
-## React Compiler
+Set `VITE_OPERATOR_BEARER_TOKEN` to the same strong value configured as `OPERATOR_BEARER_TOKEN` in `backend/.env`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Vite embeds this token in the browser bundle. Use the frontend only in a trusted local/operator-demo context; it is not production multi-user authentication, RBAC, or secure browser-side secret storage.
 
-## Expanding the ESLint configuration
+## Commands
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```powershell
+npm ci
+npm run dev
+npm run lint
+npm run build
+```
+
+The development frontend expects the backend at `http://localhost:8000` and serves at `http://localhost:5173` by default. See the [root README](../README.md) for backend setup, demo scope, and verification.
